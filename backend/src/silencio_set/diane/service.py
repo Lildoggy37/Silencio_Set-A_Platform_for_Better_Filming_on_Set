@@ -81,7 +81,7 @@ class DianeService:
             generation=run.model_dump(mode='json')) if drafts and run.status == 'completed' else None
         return ProposalDraftResult(run=run, proposal=proposal)
 
-    async def _run(self, user, crew_id, question, request_id, tools, system_prompt, **runtime_options):
+    async def _run(self, user, crew_id, question, request_id, tools, system_prompt, *, runtime_settings=None, **runtime_options):
         started = perf_counter()
         await self.services.crews.execute(user, 'crew.read', request_id, crew_id=crew_id)
         try:
@@ -91,7 +91,7 @@ class DianeService:
         try:
             with tracing_context(enabled=False):
                 async with mcp_tools(tools) as remote_tools:
-                    result = await QueryRuntime(self.settings, self.model, remote_tools).run(
+                    result = await QueryRuntime(runtime_settings or self.settings, self.model, remote_tools).run(
                         question, crew_id, system_prompt=system_prompt, **runtime_options)
             # Recheck membership before returning a model response after a long call.
             await self.services.crews.execute(user, 'crew.read', request_id, crew_id=crew_id)

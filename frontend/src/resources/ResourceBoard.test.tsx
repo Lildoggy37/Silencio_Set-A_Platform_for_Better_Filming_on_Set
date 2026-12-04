@@ -53,6 +53,31 @@ async function open(name = '摄影机') {
 }
 async function openDetail() { await open(); fireEvent.click(screen.getByRole('button', { name: '查看资源摄影机' })); await screen.findByRole('button', { name: '时段余量' }) }
 
+test('Diane checkout evidence opens the resource directly on its custody section', async () => {
+  const conversation = { id: 'checkout-conversation', title: '摄影机借还' }
+  const fetcher = start(path => {
+    if (path.endsWith('/diane')) return ok({ enabled: true, mode: 'read_only', timeout_seconds: 60 })
+    if (path.endsWith('/diane/conversations')) return ok([conversation])
+    if (path.endsWith('/diane/preferences')) return ok({ response_style: 'concise', focus: 'general' })
+    if (path.endsWith('/diane/conversations/checkout-conversation')) return ok({
+      conversation, has_earlier: false, turns: [{ id: 'checkout-turn', ordinal: 1, status: 'completed', question: '摄影机归还了吗？',
+        result: { status: 'completed', answer: '查看可见的借还记录。', tools: [],
+          sources: [{ kind: 'resource_checkouts', label: '资源实物借还记录', record_id: resourceId }],
+          usage: { elapsed_ms: 80, total_tokens: 20, usage_complete: true } },
+      }],
+    })
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '选择或创建剧组' }))
+  fireEvent.click(await screen.findByRole('button', { name: '学生剧组 · 雨停之前' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Diane' }))
+  await screen.findByText('查看可见的借还记录。')
+  fireEvent.click(screen.getByText('查看依据 ↗'))
+  fireEvent.click(screen.getByRole('button', { name: '资源实物借还记录 ↗' }))
+  expect(await screen.findByRole('button', { name: '实物借还', pressed: true })).toBeTruthy()
+  expect(await screen.findByText('暂无可查看的借还记录。')).toBeTruthy()
+  expect(fetcher.mock.calls.some(([path]) => path.includes('/resource-reservations?'))).toBe(false)
+})
+
 test('reservation submits in one step and an uncertain retry keeps its original body and key', async () => {
   const writes: RequestInit[] = []
   start((path, options) => {

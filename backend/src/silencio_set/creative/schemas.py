@@ -101,6 +101,21 @@ class ShotSave(VersionInput):
         return self
 
 
+class DraftCreate(Source):
+    scenes: list[SceneInput] | None = Field(default=None, min_length=1, max_length=100)
+    shots: list[ShotInput] | None = Field(default=None, min_length=1, max_length=100)
+
+    @model_validator(mode='after')
+    def content_is_unambiguous(self):
+        if self.copy_from is not None or (self.scenes is None) == (self.shots is None):
+            raise ValueError('Provide scenes or shots for a new draft')
+        if self.scenes is not None:
+            SceneSave(expected_lock_version=1, scenes=self.scenes)
+        else:
+            ShotSave(expected_lock_version=1, shots=self.shots)
+        return self
+
+
 class Decision(VersionInput):
     decision: Literal['accept','reject']
     review_note: StrictStr | None = None
@@ -136,6 +151,23 @@ class CreativePage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class SceneLookupItem(BaseModel):
+    scene_revision_id: UUID
+    breakdown_id: UUID
+    breakdown_version_no: int
+    script_id: UUID
+    script_title: str
+    script_version_id: UUID
+    scene_number: str
+    location_text: str
+
+
+class SceneLookupPage(BaseModel):
+    items: list[SceneLookupItem]
+    page: int
+    has_more: bool
 
 
 class ReviewView(BaseModel):

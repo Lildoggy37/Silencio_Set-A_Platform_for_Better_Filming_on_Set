@@ -37,14 +37,17 @@ export function CallSheetBoard({ crewId, userId, source, sourceIsCurrent, permis
   const cache = useQueryClient()
   const [page, setPage] = useState(1), [versionPage, setVersionPage] = useState(1), [reviewPage, setReviewPage] = useState(1)
   const [sheetId, setSheetId] = useState<string | null>(initialTarget?.sheetId ?? null), [versionId, setVersionId] = useState<string | null>(initialTarget?.sheetVersionId ?? null)
+  const [publishedCandidate, setPublishedCandidate] = useState<string | null>(null)
   const [action, setAction] = useState<SheetAction | null>(null), [history, setHistory] = useState(false)
   const canEdit = permissions.includes('call_sheet.edit'), canReview = permissions.includes('call_sheet.review'), canPublish = permissions.includes('call_sheet.publish')
   const full = canEdit || canReview || canPublish
   const canGenerate = canEdit && sourceIsCurrent && !source.withdrawn_at && source.review_reasons.length === 0 && permissions.some(code => ['plan.edit', 'plan.read_all'].includes(code))
   const list = useQuery({ queryKey: ['crews', userId, crewId, 'call-sheets', source.plan_id, page], queryFn: ({ signal }) => callSheets.list(crewId, source.plan_id, page, signal), retry: false })
   const versions = useQuery({ queryKey: ['crews', userId, crewId, 'call-sheet-versions', sheetId, versionPage], queryFn: ({ signal }) => callSheets.versions(crewId, sheetId!, versionPage, signal), enabled: !!sheetId, retry: false })
-  const detail = useQuery({ queryKey: ['crews', userId, crewId, 'call-sheet-version', versionId], queryFn: () => callSheets.get(crewId, versionId!), enabled: !!versionId, retry: false })
-  const reviews = useQuery({ queryKey: ['crews', userId, crewId, 'call-sheet-reviews', versionId, reviewPage], queryFn: () => callSheets.reviews(crewId, versionId!, reviewPage), enabled: history && !!versionId && full, retry: false })
+  // Only open a published version automatically when the viewer can see it in the version list.
+  const activeVersionId = versionId ?? (!versions.isError ? versions.data?.items.find(item => item.id === publishedCandidate)?.id : undefined)
+  const detail = useQuery({ queryKey: ['crews', userId, crewId, 'call-sheet-version', activeVersionId], queryFn: () => callSheets.get(crewId, activeVersionId!), enabled: !!activeVersionId, retry: false })
+  const reviews = useQuery({ queryKey: ['crews', userId, crewId, 'call-sheet-reviews', activeVersionId, reviewPage], queryFn: () => callSheets.reviews(crewId, activeVersionId!, reviewPage), enabled: history && !!activeVersionId && full, retry: false })
   useBusinessSession(list.error ?? versions.error ?? detail.error ?? reviews.error)
   const current = detail.isError ? undefined : detail.data
   const submissionIssue = (canEdit || canPublish) && current?.status === 'draft' ? gatheringIssue(current) : null
@@ -53,13 +56,28 @@ export function CallSheetBoard({ crewId, userId, source, sourceIsCurrent, permis
     cache.setQueryData(['crews', userId, crewId, 'call-sheet-version', result.id], result)
     void cache.invalidateQueries({ queryKey: ['crews', userId, crewId] })
   }
-  return <section className="plan-editor call-sheet-board"><header className="call-sheet-heading"><div><p className="schedule-eyebrow">DAILY CALL SHEET</p><h3>每日通告</h3><p className="call-sheet-intro">把拍摄安排送达每一位成员。</p></div><div className="member-actions"><Button onClick={() => { void list.refetch(); if (versionId) { void detail.refetch(); void versions.refetch() } }}>刷新通告</Button>{canEdit && <Button type="primary" disabled={!canGenerate} onClick={() => setAction('create')}>生成每日通告</Button>}</div></header>
+  return <section className="plan-editor call-sheet-board"><header className="call-sheet-heading"><div><p className="schedule-eyebrow">DAILY CALL SHEET</p><h3>每日通告</h3></div><div className="member-actions"><Button onClick={() => { void list.refetch(); if (sheetId) void versions.refetch(); if (activeVersionId) void detail.refetch() }}>刷新通告</Button>{canEdit && <Button type="primary" disabled={!canGenerate} onClick={() => setAction('create')}>生成每日通告</Button>}</div></header>
     {canEdit && !canGenerate && <p className="call-sheet-availability">生成新稿需先选择当前且无需复核的正式排期。</p>}
-    <ErrorNotice error={list.error ?? versions.error ?? detail.error} />{list.isPending && <p role="status">正在读取通告…</p>}
-    {!list.isError && list.data && <><div className="member-actions">{list.data.items.map(sheet => <Button key={sheet.id} onClick={() => { setSheetId(sheet.id); setVersionId(null); setVersionPage(1); setHistory(false) }}>{sheet.shooting_date} 通告</Button>)}</div>{list.data.total === 0 && <p>暂无可查看的通告。</p>}<div className="list-pagination"><Button disabled={page === 1} onClick={() => setPage(page - 1)}>上一页通告</Button><span>共 {list.data.total} 份</span><Button disabled={page * 20 >= list.data.total} onClick={() => setPage(page + 1)}>下一页通告</Button></div></>}
-    {sheetId && <>{canEdit && <Button disabled={!canGenerate} onClick={() => setAction('version')}>按当前排期创建通告新版本</Button>}{versions.isPending && <p role="status">正在读取通告版本…</p>}{!versions.isError && versions.data && <><div className="member-actions">{versions.data.items.map(version => <Button key={version.id} onClick={() => { setVersionId(version.id); setHistory(false); setReviewPage(1) }}>通告第 {version.version_no} 版 · {names[version.status]}</Button>)}</div><div className="list-pagination"><Button disabled={versionPage === 1} onClick={() => setVersionPage(versionPage - 1)}>上一页通告版本</Button><span>共 {versions.data.total} 版</span><Button disabled={versionPage * 20 >= versions.data.total} onClick={() => setVersionPage(versionPage + 1)}>下一页通告版本</Button></div></>}</>}
-    {versionId && detail.isPending && <p role="status">正在读取通告正文…</p>}
-    {current && <><h4>通告第 {current.version_no} 版 · {names[current.status]}</h4>{current.validity_status && <p role={current.validity_status === 'valid' ? 'status' : 'alert'}>{validity[current.validity_status]}</p>}{!current.source_current && <p role="alert">来源排期已更新或待复核；请按当前正式排期创建新版本。</p>}
+    <div className="call-sheet-layout">
+      <nav className="call-sheet-directory" aria-label="通告日期和版本">
+        <h4>拍摄日</h4><ErrorNotice error={list.error} />{list.isPending && <p role="status">正在读取通告…</p>}
+        {!list.isError && list.data?.items.map(sheet => <button className="call-sheet-choice" type="button" aria-pressed={sheetId === sheet.id} key={sheet.id} onClick={() => {
+          setSheetId(sheet.id); setVersionId(null); setPublishedCandidate(sheet.current_published_version_id); setVersionPage(1); setHistory(false); setReviewPage(1)
+        }}>{sheet.shooting_date} 通告</button>)}
+        {list.data?.total === 0 && <p className="caption">暂无可查看的通告。</p>}
+        {!!list.data && list.data.total > 20 && <div className="list-pagination"><Button disabled={page === 1} onClick={() => setPage(page - 1)}>上一页通告</Button><Button disabled={page * 20 >= list.data.total} onClick={() => setPage(page + 1)}>下一页通告</Button></div>}
+        {sheetId && <div className="call-sheet-version-list"><h4>通告版本</h4><ErrorNotice error={versions.error} />
+          {versions.isPending && <p role="status">正在读取通告版本…</p>}
+          {!versions.isError && versions.data?.items.map(version => <button className="call-sheet-choice" type="button" aria-pressed={activeVersionId === version.id} key={version.id} onClick={() => { setVersionId(version.id); setHistory(false); setReviewPage(1) }}>通告第 {version.version_no} 版 · {names[version.status]}</button>)}
+          {!!versions.data && versions.data.total > 20 && <div className="list-pagination"><Button disabled={versionPage === 1} onClick={() => { setVersionId(activeVersionId ?? null); setVersionPage(versionPage - 1) }}>上一页通告版本</Button><Button disabled={versionPage * 20 >= versions.data.total} onClick={() => { setVersionId(activeVersionId ?? null); setVersionPage(versionPage + 1) }}>下一页通告版本</Button></div>}
+          {canEdit && <Button disabled={!canGenerate} onClick={() => setAction('version')}>创建通告新版本</Button>}
+        </div>}
+      </nav>
+      <div className="call-sheet-reading">
+    <ErrorNotice error={detail.error} />
+    {!activeVersionId && <p className="call-sheet-placeholder">{sheetId ? '选择通告版本查看正文。' : '选择拍摄日查看通告。'}</p>}
+    {activeVersionId && detail.isPending && <p role="status">正在读取通告正文…</p>}
+    {current && <><h4 className="call-sheet-version-title">通告第 {current.version_no} 版 · {names[current.status]}</h4>{current.validity_status && <p role={current.validity_status === 'valid' ? 'status' : 'alert'}>{validity[current.validity_status]}</p>}{!current.source_current && <p role="alert">来源排期已更新或待复核；请按当前正式排期创建新版本。</p>}
       <div className="member-actions">{canEdit && ['draft', 'approved'].includes(current.status) && <><Button onClick={() => setAction('edit')}>编辑通告内容</Button>{permissions.includes('member.read') && <Button onClick={() => setAction('recipients')}>编辑通告接收人</Button>}</>}{canEdit && !canPublish && current.status === 'draft' && <Button disabled={!current.source_current || submissionIssue !== null} onClick={() => setAction('submit')}>送审通告</Button>}{canReview && current.status === 'pending_review' && <Button onClick={() => setAction('review')}>审核当前通告</Button>}{canPublish && (current.status === 'approved' || canReview && ['draft', 'pending_review'].includes(current.status)) && <Button type="primary" aria-label="发布当前通告" disabled={!current.source_current || submissionIssue !== null} onClick={() => setAction('publish')}>预览并发布通告</Button>}{full && <Button onClick={() => setHistory(!history)}>通告审核历史</Button>}</div>
       {submissionIssue && <p className="caption" role="status">{submissionIssue}</p>}
       {current.status === 'published' && <PublicationReceipts key={current.id} crewId={crewId} userId={userId} kind="call_sheet" versionId={current.id} permissions={permissions} />}
@@ -67,13 +85,40 @@ export function CallSheetBoard({ crewId, userId, source, sourceIsCurrent, permis
       {permissions.includes('call_sheet.export') && <CallSheetPdfExport key={`${current.id}-${current.lock_version}`} crewId={crewId} version={current} />}
       {history && <><ErrorNotice error={reviews.error} />{reviews.isPending && <p role="status">正在读取审核历史…</p>}{!reviews.isError && reviews.data && <><ul className="resource-bookings">{reviews.data.items.map(review => <li key={review.id}><strong>{review.decision === 'accept' ? '通过' : '退回'} · {display(review.reviewed_at)} · 依据版本 {review.reviewed_lock_version}</strong><p>{review.review_note}</p><details><summary>查看当时审核内容与接收人</summary><CallSheetPreview content={review.content_snapshot} /><p>接收人：{review.content_snapshot.recipients.map(person => person.display_name).join('、')}</p></details></li>)}</ul><div className="list-pagination"><Button disabled={reviewPage === 1} onClick={() => setReviewPage(reviewPage - 1)}>上一页通告审核</Button><Button disabled={reviewPage * 20 >= reviews.data.total} onClick={() => setReviewPage(reviewPage + 1)}>下一页通告审核</Button></div></>}</>}
     </>}
+      </div>
+    </div>
     {action && <CallSheetAction key={`${action}-${current?.id}`} action={action} crewId={crewId} userId={userId} sheetId={sheetId} source={source} current={action === 'create' ? undefined : current} onClose={() => setAction(null)} onSaved={saved} />}
   </section>
 }
 
+export function CallSheetEvidenceDialog({ crewId, userId, versionId, onClose }: { crewId: string; userId: string; versionId: string; onClose: () => void }) {
+  const { callSheets } = useAuth()
+  const detail = useQuery({ queryKey: ['crews', userId, crewId, 'call-sheet-version', versionId], queryFn: () => callSheets.get(crewId, versionId), retry: false })
+  useBusinessSession(detail.error)
+  const current = detail.isError ? undefined : detail.data
+  return <Modal title="每日通告" open width={900} footer={null} onCancel={onClose}>
+    <ErrorNotice error={detail.error} />
+    {detail.isPending && <p role="status">正在读取通告正文…</p>}
+    {current && <div className="call-sheet-reading">
+      <h4 className="call-sheet-version-title">通告第 {current.version_no} 版 · {names[current.status]}</h4>
+      {current.validity_status && <p role={current.validity_status === 'valid' ? 'status' : 'alert'}>{validity[current.validity_status]}</p>}
+      {!current.source_current && <p role="alert">来源排期已更新或待复核。</p>}
+      <CallSheetPreview content={current} />
+    </div>}
+  </Modal>
+}
+
 export function CallSheetPreview({ content }: { content: SheetContent }) {
   const snapshot = content.arrangement_snapshot
-  return <div className="call-sheet-preview"><p><strong>{snapshot.project_name} · {snapshot.shooting_date}</strong> · {snapshot.plan_name}第 {snapshot.plan_version_no} 版</p><p>集合：{content.gathering_at ? display(content.gathering_at) : '未填写'} · {content.gathering_location ?? '未填写'}</p><p>联络说明：{content.contact_note ?? '未填写'}</p><p className="preserve-lines">注意事项：{content.notes ?? '未填写'}</p><div className="directory-scroll"><table className="availability-table"><caption>当天拍摄安排 · 北京时间</caption><thead><tr><th>场次</th><th>起止时间</th><th>场地</th><th>人员与资源</th></tr></thead><tbody>{snapshot.sessions.map((item, index) => <tr key={item.id ?? index}><td>{item.scene_label}</td><td>{display(item.starts_at)}<br />— {display(item.ends_at)}</td><td>{item.location_name}</td><td>{item.members.map(person => person.display_name).join('、')}<br />{item.resources.map(resource => `${resource.name} ${resource.quantity}${resource.unit}`).join('、')}</td></tr>)}</tbody></table></div>{snapshot.overnight_continuations.map((item, index) => <p className="caption" key={index}>前一日延续拍摄：{item.scene_label}，至 {display(item.ends_at)}；请核对休息与集合安排。</p>)}</div>
+  return <div className="call-sheet-preview">
+    <p><strong>{snapshot.project_name} · {snapshot.shooting_date}</strong> · {snapshot.plan_name}第 {snapshot.plan_version_no} 版</p>
+    <dl className="call-sheet-gathering">
+      <div><dt>集合时间 · 北京时间</dt><dd>{content.gathering_at ? display(content.gathering_at) : '未填写'}</dd></div>
+      <div><dt>集合地点</dt><dd>{content.gathering_location ?? '未填写'}</dd></div>
+    </dl>
+    <p className="preserve-lines">联络说明：{content.contact_note ?? '未填写'}</p><p className="preserve-lines">注意事项：{content.notes ?? '未填写'}</p>
+    <div className="directory-scroll"><table className="availability-table"><caption>当天拍摄安排 · 北京时间</caption><thead><tr><th>场次</th><th>起止时间</th><th>场地</th><th>人员与资源</th></tr></thead><tbody>{snapshot.sessions.map((item, index) => <tr key={item.id ?? index}><td>{item.scene_label}</td><td>{display(item.starts_at)}<br />— {display(item.ends_at)}</td><td>{item.location_name}</td><td>{item.members.map(person => person.display_name).join('、')}<br />{item.resources.map(resource => `${resource.name} ${resource.quantity}${resource.unit}`).join('、')}</td></tr>)}</tbody></table></div>{snapshot.overnight_continuations.map((item, index) => <p className="caption" key={index}>前一日延续拍摄：{item.scene_label}，至 {display(item.ends_at)}；请核对休息与集合安排。</p>)}
+  </div>
 }
 
 function CallSheetAction({ action, crewId, userId, sheetId, source, current, onClose, onSaved }: { action: SheetAction; crewId: string; userId: string; sheetId: string | null; source: PlanVersion; current?: CallSheetVersion; onClose: () => void; onSaved: (value: CallSheetVersion) => void }) {

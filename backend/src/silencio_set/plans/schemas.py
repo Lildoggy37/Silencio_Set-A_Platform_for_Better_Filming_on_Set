@@ -189,12 +189,21 @@ class WithdrawView(BaseModel):
 
 class NextSession(BaseModel):
     session_id: UUID
+    plan_id: UUID
     plan_name: str
+    version_id: UUID
+    version_no: int
     scene_label: str
-    location_name: str
+    location_name: str | None
     starts_at: datetime
     ends_at: datetime
     review_reasons: list[str]
+
+
+class SceneSchedulePage(BaseModel):
+    items: list[NextSession]
+    page: int
+    has_more: bool
 
 
 class Choice(BaseModel):

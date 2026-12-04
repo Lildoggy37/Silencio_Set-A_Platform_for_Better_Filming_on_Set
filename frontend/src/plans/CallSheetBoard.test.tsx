@@ -46,6 +46,18 @@ test('a workbench target opens the exact call sheet version without clicking a p
   expect(api.get).toHaveBeenCalledWith('crew', 'version-1')
   expect(api.versions).toHaveBeenCalledWith('crew', 'sheet-1', 1, expect.any(AbortSignal))
 })
+
+test('a shooting date opens its visible published version without preferring a newer draft', async () => {
+  const published = { ...version, status: 'published' as const, validity_status: 'valid' as const }
+  api.list.mockResolvedValue({ items: [{ ...version.call_sheet, current_published_version_id: version.id }], total: 1 })
+  api.versions.mockResolvedValue({ items: [{ ...version, id: 'draft', version_no: 2 }, published], total: 2 })
+  api.get.mockResolvedValue(published)
+  start()
+  fireEvent.click(await screen.findByRole('button', { name: '2026-11-02 通告' }))
+  await screen.findByText('教学楼入口')
+  expect(api.get).toHaveBeenCalledExactlyOnceWith('crew', version.id)
+  expect(screen.getByRole('button', { name: '通告第 1 版 · 已发布' }).getAttribute('aria-pressed')).toBe('true')
+})
 async function confirm() {
   const save = screen.queryByRole('button', { name: '保存通告修改' })
   if (save) fireEvent.click(save)

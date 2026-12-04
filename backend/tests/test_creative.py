@@ -8,14 +8,15 @@ from alembic.config import Config
 from pydantic import ValidationError
 import pytest
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.dialects import postgresql
 from silencio_set.accounts.errors import AuthError
 from silencio_set.core import config as config_module
 from silencio_set.core.config import Settings
 from silencio_set.creative import repository as module
 from silencio_set.creative.models import Breakdown, Scene, SceneRevision, StoryboardVersion, CreativeReview, CreativeReceipt, SceneCharacter, SceneResourceNeed
-from silencio_set.creative.schemas import Source, SceneInput, SceneSave, ShotInput, ShotSave, Decision
+from silencio_set.creative.schemas import Source, SceneInput, SceneSave, ShotInput, ShotSave, Decision, DraftCreate
 from silencio_set.resources.repository import ResourceActor
-from silencio_set.scripts.models import ScriptVersion, ScriptParagraph
+from silencio_set.scripts.models import Script, ScriptVersion, ScriptParagraph
 from silencio_set.tasks.schemas import VersionInput
 from silencio_set.tasks.repository import request_digest
 from test_account_repository import fake_session_factory
@@ -48,6 +49,26 @@ def run(repo,row,action,body,kind='breakdowns'):
     return asyncio.run(repo.mutate(uuid4(),row.crew_id,kind,action,body,'a'*32,idempotency_key=str(uuid4()),object_id=None if action=='create' else row.id))
 
 
+def test_scene_lookup_uses_latest_confirmed_breakdown_of_the_working_script(monkeypatch):
+    repo, session, _, actor, breakdown, source, entry = fixture(monkeypatch)
+    script = Script(id=source.script_id, title='雨停之前')
+    session.execute.return_value = Mock(all=Mock(return_value=[(entry, breakdown, script)] * 11))
+    result = asyncio.run(repo.find_scenes(uuid4(), entry.crew_id, keyword='03', page=1, page_size=10))
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = str(statement)
+    assert 'scripts.current_version_id = scene_breakdowns.script_version_id' in sql
+    assert 'max(' in sql and 'confirmed' in statement.params.values()
+    assert 'scene_revisions.crew_id =' in sql and 'ltrim(scene_revisions.scene_number' in sql
+    assert len(result.items) == 10 and result.has_more
+    assert result.items[0].scene_revision_id == entry.id and result.items[0].breakdown_id == breakdown.id
+    monkeypatch.setattr(module, 'resource_actor', AsyncMock(return_value=ResourceActor(
+        actor.member_id, frozenset({'script.read'}), actor.roles, EPOCH)))
+    session.execute.reset_mock()
+    with pytest.raises(AuthError):
+        asyncio.run(repo.find_scenes(uuid4(), entry.crew_id, keyword='走廊', page=1, page_size=10))
+    session.execute.assert_not_awaited()
+
+
 @pytest.mark.parametrize('change',[{'source_end':0},{'source_start':3,'source_end':1},{'scene_number':' '},{'source_end':100001}])
 def test_scene_source_and_names_are_bounded(change):
     with pytest.raises(ValidationError): SceneInput(**({'scene_number':'01','location_text':'走廊','source_start':1,'source_end':2}|change))
@@ -60,6 +81,37 @@ def test_repeated_scene_and_shot_numbers_are_rejected():
     with pytest.raises(ValidationError): ShotSave(expected_lock_version=1,shots=[shot,shot])
     with pytest.raises(ValidationError): ShotInput(shot_number='1',shot_size='全景',visual_content='空镜',duration_seconds=0)
     with pytest.raises(ValidationError): Decision(expected_lock_version=1,decision='reject')
+
+
+@pytest.mark.parametrize('kind', ['breakdowns', 'storyboards'])
+def test_new_draft_and_initial_content_share_one_transaction(monkeypatch, kind):
+    repo, session, transaction, _, _, source, scene = fixture(monkeypatch, kind)
+    body = DraftCreate(source_id=source.id, scenes=[
+        SceneInput(scene_number='02', location_text='广播室', source_start=1, source_end=2)])
+    if kind == 'storyboards':
+        body = DraftCreate(source_id=scene.id, shots=[
+            ShotInput(shot_number='01', shot_size='全景', visual_content='广播室全景')])
+    result = asyncio.run(repo.mutate(uuid4(), source.crew_id, kind, 'create', body,
+        'draft-test', idempotency_key=str(uuid4())))
+    assert result.review_status == 'draft'
+    added = [entry.args[0] for entry in session.add.call_args_list]
+    assert len([entry for entry in added if isinstance(entry, CreativeReceipt)]) == 1
+    if kind == 'breakdowns':
+        assert any(isinstance(entry, SceneRevision) and entry.scene_number == '02' for entry in added)
+    else:
+        assert result.items[0]['visual_content'] == '广播室全景'
+    transaction.__aexit__.assert_awaited_once_with(None, None, None)
+
+
+def test_invalid_initial_scene_rolls_back_instead_of_creating_an_empty_version(monkeypatch):
+    repo, session, transaction, _, _, source, _ = fixture(monkeypatch)
+    body = DraftCreate(source_id=source.id, scenes=[
+        SceneInput(scene_number='02', location_text='广播室', source_start=4, source_end=4)])
+    with pytest.raises(AuthError, match='INVALID_SOURCE_RANGE'):
+        asyncio.run(repo.mutate(uuid4(), source.crew_id, 'breakdowns', 'create', body,
+            'draft-test', idempotency_key=str(uuid4())))
+    assert transaction.__aexit__.await_args.args[0] is AuthError
+    assert not any(isinstance(entry.args[0], CreativeReceipt) for entry in session.add.call_args_list)
 
 
 @pytest.mark.parametrize('kind',['breakdowns','storyboards'])

@@ -4,7 +4,7 @@ import type { Page } from './crews'
 export type ChangeCategory = 'breakdowns' | 'storyboards' | 'plans' | 'call_sheets'
 export type ChangeIssue = { id: string; category: ChangeCategory; parent_id: string; source_id: string | null; container_id: string | null; current_plan_version_id: string | null; title: string; status: string; reason_codes: string[] }
 export type ChangeIssuePage = Page<ChangeIssue> & { category: ChangeCategory; allowed_categories: ChangeCategory[]; observed_at: string }
-export type PlanTarget = { planId: string; versionId: string; sheetId?: string; sheetVersionId?: string }
+export type PlanTarget = { planId?: string; versionId: string; sheetId?: string; sheetVersionId?: string }
 export type ImpactCheck = { id: string; category: ChangeCategory; checked_at: string; detected_count: number; updated_count: number; resolved_count: number; reopened_count: number; open_count: number }
 export type RecordedIssue = { id: string; target: ChangeIssue; status: 'open' | 'resolved'; first_detected_at: string; last_checked_at: string; resolved_at: string | null; reopened_count: number; lock_version: number; resolution_reason: string | null }
 export type RecordedIssuePage = Page<RecordedIssue> & { latest_check: ImpactCheck | null }

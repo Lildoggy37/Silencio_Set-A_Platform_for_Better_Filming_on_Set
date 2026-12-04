@@ -1,14 +1,15 @@
 from hashlib import sha256
 from uuid import uuid4
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.orm import aliased
 from silencio_set.accounts.errors import AuthError
 from silencio_set.crews.models import AuditLog
 from silencio_set.crews.repository import not_found
 from silencio_set.resources.repository import resource_actor, require
 from silencio_set.resources.domain import check_version
-from silencio_set.scripts.models import ScriptVersion, ScriptParagraph
+from silencio_set.scripts.models import Script, ScriptVersion, ScriptParagraph
 from silencio_set.creative.models import Breakdown, Scene, SceneRevision, StoryboardVersion, CreativeReview, CreativeReceipt
-from silencio_set.creative.schemas import CreativeView, CreativeSummary, CreativePage, ReviewView, ReviewPage
+from silencio_set.creative.schemas import CreativeView, CreativeSummary, CreativePage, ReviewView, ReviewPage, SceneLookupItem, SceneLookupPage, DraftCreate
 from silencio_set.tasks.repository import request_digest
 from silencio_set.creative.preparation import scene_links, validate_links, validate_breakdown_links, add_links
 
@@ -42,8 +43,68 @@ async def validate_source(session,crew_id,kind,source_id):
     return source
 
 
+async def replace_scene_entries(session, crew_id, actor, row, source, entries):
+    paragraphs = (await session.scalars(select(ScriptParagraph.paragraph_no).where(
+        ScriptParagraph.crew_id == crew_id, ScriptParagraph.script_version_id == source.id))).all()
+    available = set(paragraphs)
+    await validate_links(session, crew_id, actor, [need for scene in entries for need in scene.resource_needs])
+    await session.execute(delete(SceneRevision).where(SceneRevision.crew_id == crew_id, SceneRevision.breakdown_id == row.id))
+    for entry in entries:
+        if not set(range(entry.source_start, entry.source_end + 1)) <= available:
+            raise AuthError(409, 'INVALID_SOURCE_RANGE', '原文段落范围不存在')
+        scene_id = entry.scene_id
+        if scene_id:
+            scene = await session.scalar(select(Scene).where(
+                Scene.crew_id == crew_id, Scene.id == scene_id, Scene.script_id == source.script_id))
+            if scene is None:
+                raise not_found()
+        else:
+            scene_id = uuid4()
+            session.add(Scene(id=scene_id, crew_id=crew_id, script_id=source.script_id))
+            await session.flush()
+        revision_id = uuid4()
+        session.add(SceneRevision(id=revision_id, crew_id=crew_id, scene_id=scene_id, breakdown_id=row.id,
+            script_version_id=source.id, scene_number=entry.scene_number,
+            source_start=entry.source_start, source_end=entry.source_end,
+            content=entry.model_dump(mode='json', exclude={
+                'scene_id', 'scene_number', 'source_start', 'source_end', 'characters', 'resource_needs'})))
+        await session.flush()
+        add_links(session, crew_id, revision_id, entry.model_dump(mode='json'))
+
+
 class CreativeRepository:
     def __init__(self,sessions): self.sessions=sessions
+
+    async def find_scenes(self, user_id, crew_id, *, keyword, page, page_size, script_id=None):
+        async with self.sessions() as session, session.begin():
+            actor = await resource_actor(session, user_id, crew_id, writing=True)
+            require(actor, 'script.read')
+            require(actor, 'scene.read')
+            latest = aliased(Breakdown)
+            latest_confirmed = select(func.max(latest.version_no)).where(
+                latest.crew_id == crew_id, latest.script_version_id == Breakdown.script_version_id,
+                latest.review_status == 'confirmed').correlate(Breakdown).scalar_subquery()
+            query = select(SceneRevision, Breakdown, Script).join(
+                Breakdown, Breakdown.id == SceneRevision.breakdown_id).join(
+                Script, Script.current_version_id == Breakdown.script_version_id).where(
+                SceneRevision.crew_id == crew_id, Script.crew_id == crew_id,
+                Breakdown.review_status == 'confirmed', Breakdown.version_no == latest_confirmed)
+            if script_id is not None:
+                query = query.where(Script.id == script_id)
+            if keyword.isascii() and keyword.isdecimal():
+                match = func.ltrim(SceneRevision.scene_number, '0') == keyword.lstrip('0')
+            else:
+                match = or_(func.lower(SceneRevision.scene_number) == keyword.lower(),
+                    SceneRevision.content['location_text'].astext.icontains(keyword, autoescape=True))
+            query = query.where(match).order_by(Script.id, SceneRevision.scene_number, SceneRevision.id)
+            rows = (await session.execute(query.offset((page - 1) * page_size).limit(page_size + 1))).all()
+            return SceneLookupPage(page=page, has_more=len(rows) > page_size, items=[
+                SceneLookupItem(scene_revision_id=scene.id, breakdown_id=breakdown.id,
+                    breakdown_version_no=breakdown.version_no, script_id=script.id, script_title=script.title,
+                    script_version_id=scene.script_version_id, scene_number=scene.scene_number,
+                    location_text=scene.content['location_text'])
+                for scene, breakdown, script in rows[:page_size]
+            ])
 
     async def read(self,user_id,crew_id,kind,*,object_id=None,source_id=None,page=1,page_size=20,history=False):
         model,permission,source_field=models(kind)
@@ -79,12 +140,19 @@ class CreativeRepository:
             now=await session.scalar(select(func.clock_timestamp()))
             row=await session.scalar(select(model).where(model.crew_id==crew_id,model.id==object_id).with_for_update()) if object_id else None
             if action=='create':
-                await validate_source(session,crew_id,kind,body.source_id)
+                source = await validate_source(session,crew_id,kind,body.source_id)
+                if isinstance(body, DraftCreate) and ((kind == 'breakdowns') != (body.scenes is not None)):
+                    raise AuthError(422, 'VALIDATION_ERROR', '草稿内容类型与目标不一致')
                 last=await session.scalar(select(func.coalesce(func.max(model.version_no),0)).where(model.crew_id==crew_id,getattr(model,source_field)==body.source_id))
                 row=model(id=uuid4(),crew_id=crew_id,**{source_field:body.source_id},version_no=last+1,review_status='draft',lock_version=1,
                     created_by=actor.member_id,created_at=now,updated_at=now,reviewed_by=None,reviewed_at=None)
                 if kind=='storyboards': row.shots=[]
                 session.add(row); await session.flush()
+                if isinstance(body, DraftCreate):
+                    if kind == 'storyboards':
+                        row.shots = [dict(item.model_dump(mode='json'), sort_order=i) for i, item in enumerate(body.shots, 1)]
+                    else:
+                        await replace_scene_entries(session, crew_id, actor, row, source, body.scenes)
                 if body.copy_from:
                     original=await session.scalar(select(model).where(model.crew_id==crew_id,model.id==body.copy_from,getattr(model,source_field)==body.source_id))
                     if original is None: raise not_found()
@@ -106,24 +174,7 @@ class CreativeRepository:
                     if kind=='storyboards': row.shots=[dict(item.model_dump(mode='json'),sort_order=i) for i,item in enumerate(body.shots,1)]
                     else:
                         source=await validate_source(session,crew_id,kind,row.script_version_id)
-                        paragraphs=(await session.scalars(select(ScriptParagraph.paragraph_no).where(ScriptParagraph.crew_id==crew_id,ScriptParagraph.script_version_id==source.id))).all()
-                        available=set(paragraphs)
-                        await validate_links(session, crew_id, actor, [need for scene in body.scenes for need in scene.resource_needs])
-                        await session.execute(delete(SceneRevision).where(SceneRevision.crew_id==crew_id,SceneRevision.breakdown_id==row.id))
-                        for entry in body.scenes:
-                            if not set(range(entry.source_start,entry.source_end+1))<=available: raise AuthError(409,'INVALID_SOURCE_RANGE','原文段落范围不存在')
-                            scene_id=entry.scene_id
-                            if scene_id:
-                                scene=await session.scalar(select(Scene).where(Scene.crew_id==crew_id,Scene.id==scene_id,Scene.script_id==source.script_id))
-                                if scene is None: raise not_found()
-                            else:
-                                scene_id=uuid4(); session.add(Scene(id=scene_id,crew_id=crew_id,script_id=source.script_id)); await session.flush()
-                            revision_id = uuid4()
-                            session.add(SceneRevision(id=revision_id,crew_id=crew_id,scene_id=scene_id,breakdown_id=row.id,script_version_id=source.id,
-                                scene_number=entry.scene_number,source_start=entry.source_start,source_end=entry.source_end,
-                                content=entry.model_dump(mode='json',exclude={'scene_id','scene_number','source_start','source_end','characters','resource_needs'})))
-                            await session.flush()
-                            add_links(session, crew_id, revision_id, entry.model_dump(mode='json'))
+                        await replace_scene_entries(session, crew_id, actor, row, source, body.scenes)
                 elif action=='submit':
                     if row.review_status!='draft': raise AuthError(409,'INVALID_STATE','仅草稿可以送审')
                     contents=await view(session,kind,row)

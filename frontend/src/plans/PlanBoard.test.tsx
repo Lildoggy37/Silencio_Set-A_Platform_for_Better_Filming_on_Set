@@ -34,14 +34,15 @@ async function save() {
   await waitFor(() => expect(api.write).toHaveBeenCalledTimes(1))
 }
 
-test('a linked current plan opens even when absent from the first plan list page', async () => {
+test('a version-only link resolves the plan outside the first plan list page', async () => {
   const linked = { ...version, id: 'hidden-version', plan_id: 'hidden-plan', status: 'published' }
   api.list.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 })
   api.get.mockResolvedValue(linked)
   api.plan.mockResolvedValue({ id: 'hidden-plan', name: '后页计划', current_published_version_id: 'hidden-version' })
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}><PlanBoard crewId="crew" userId="user" permissions={['plan.read_all', 'plan.edit', 'plan.publish']} initialTarget={{ planId: 'hidden-plan', versionId: 'hidden-version' }} /></QueryClientProvider>)
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}><PlanBoard crewId="crew" userId="user" permissions={['plan.read_all', 'plan.edit', 'plan.publish']} initialTarget={{ versionId: 'hidden-version' }} /></QueryClientProvider>)
   await screen.findByRole('button', { name: '撤回当前正式排期' })
-  expect(api.get).toHaveBeenCalledWith('crew', 'hidden-version')
+  expect(api.get).toHaveBeenCalledWith('crew', 'hidden-version', expect.any(AbortSignal))
+  expect(screen.getByText('当前正式排期')).toBeTruthy()
   expect(api.plan).toHaveBeenCalledWith('crew', 'hidden-plan', expect.any(AbortSignal))
 })
 

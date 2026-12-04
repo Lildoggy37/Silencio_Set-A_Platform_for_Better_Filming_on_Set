@@ -4,7 +4,7 @@ from hashlib import sha256
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 
 from silencio_set.accounts.errors import AuthError
 from silencio_set.accounts.models import User
@@ -14,7 +14,7 @@ from silencio_set.crews.models import AuditLog, CrewMember
 from silencio_set.crews.repository import not_found
 from silencio_set.plans.domain import check_plan
 from silencio_set.plans.models import ShootingPlan, PlanVersion, ShootingSession, SessionMember, SessionResource, PlanReceipt
-from silencio_set.plans.schemas import PlanView, PlanPage, VersionSummary, VersionPage, VersionView, Choice, ChoicePage, SessionInput, NextSession
+from silencio_set.plans.schemas import PlanView, PlanPage, VersionSummary, VersionPage, VersionView, Choice, ChoicePage, SessionInput, NextSession, SceneSchedulePage
 from silencio_set.resources.domain import check_version
 from silencio_set.resources.models import Resource, Reservation
 from silencio_set.resources.repository import resource_actor, require
@@ -34,6 +34,25 @@ def participant_versions(crew_id, actor):
 
 def participant_item(item, actor):
     return any(member['member_id'] == str(actor.member_id) and datetime.fromisoformat(member['membership_joined_at'].replace('Z', '+00:00')) == actor.joined_at for member in item['members'])
+
+
+def current_sessions(crew_id, actor):
+    query = select(ShootingSession, ShootingPlan, PlanVersion).join(ShootingPlan,
+        ShootingPlan.current_published_version_id == ShootingSession.plan_version_id).join(
+        PlanVersion, PlanVersion.id == ShootingSession.plan_version_id).where(
+        ShootingSession.crew_id == crew_id, PlanVersion.status == 'published', PlanVersion.withdrawn_at.is_(None))
+    if not {'plan.read_all', 'plan.edit'} & actor.permissions:
+        query = query.join(SessionMember, SessionMember.session_id == ShootingSession.id).where(
+            SessionMember.member_id == actor.member_id, SessionMember.membership_joined_at == actor.joined_at)
+    return query
+
+
+def scheduled_session(row, plan, version):
+    item = next(item for item in version.publication_snapshot['items'] if item['id'] == str(row.id))
+    return NextSession(session_id=row.id, plan_id=plan.id, plan_name=plan.name,
+        version_id=version.id, version_no=version.version_no, scene_label=item['scene_label'],
+        location_name=item['location_name'], starts_at=item['starts_at'], ends_at=item['ends_at'],
+        review_reasons=version.review_reasons)
 
 
 async def scoped(session, model, crew_id, object_id):
@@ -169,17 +188,24 @@ class PlanRepository:
         async with self.sessions() as session, session.begin():
             actor = await resource_actor(session, user_id, crew_id, writing=True)
             require_read(actor)
-            query = select(ShootingSession, ShootingPlan, PlanVersion).join(ShootingPlan,
-                ShootingPlan.current_published_version_id == ShootingSession.plan_version_id).join(PlanVersion, PlanVersion.id == ShootingSession.plan_version_id).where(
-                ShootingSession.crew_id == crew_id, ShootingSession.ends_at > func.clock_timestamp())
-            if not {'plan.read_all', 'plan.edit'} & actor.permissions:
-                query = query.join(SessionMember, SessionMember.session_id == ShootingSession.id).where(SessionMember.member_id == actor.member_id, SessionMember.membership_joined_at == actor.joined_at)
+            query = current_sessions(crew_id, actor).where(ShootingSession.ends_at > func.clock_timestamp())
             result = (await session.execute(query.order_by(ShootingSession.starts_at, ShootingSession.id).limit(1))).first()
-            if result is None: return None
-            row, plan, version = result
-            item = next(item for item in version.publication_snapshot['items'] if item['id'] == str(row.id))
-            return NextSession(session_id=row.id, plan_name=plan.name, scene_label=item['scene_label'], location_name=item['location_name'],
-                starts_at=item['starts_at'], ends_at=item['ends_at'], review_reasons=version.review_reasons)
+            return scheduled_session(*result) if result is not None else None
+
+    async def find_scene_schedule(self, user_id, crew_id, *, keyword, page, page_size):
+        async with self.sessions() as session, session.begin():
+            actor = await resource_actor(session, user_id, crew_id, writing=True)
+            require_read(actor)
+            scene_number = func.lower(SceneRevision.scene_number) == keyword.lower()
+            if keyword.isascii() and keyword.isdecimal():
+                match = func.ltrim(SceneRevision.scene_number, '0') == keyword.lstrip('0')
+            else:
+                match = or_(scene_number, SceneRevision.content['location_text'].astext.icontains(keyword, autoescape=True))
+            query = current_sessions(crew_id, actor).join(SceneRevision, SceneRevision.id == ShootingSession.scene_revision_id)
+            query = query.where(match).order_by(ShootingSession.starts_at, ShootingSession.id)
+            rows = (await session.execute(query.offset((page - 1) * page_size).limit(page_size + 1))).all()
+            return SceneSchedulePage(items=[scheduled_session(*row) for row in rows[:page_size]],
+                page=page, has_more=len(rows) > page_size)
 
     async def mutate(self, user_id, crew_id, action, body, request_id, *, idempotency_key, object_id=None):
         async with self.sessions() as session, session.begin():

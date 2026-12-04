@@ -7,10 +7,14 @@ from silencio_set.api.accounts import completed_user, csrf_browser, auth_service
 from silencio_set.api.tasks import IdempotencyKey
 from silencio_set.api.crews import Page
 from silencio_set.core.http import Envelope
-from silencio_set.creative.schemas import Source, SceneSave, ShotSave, Decision, CreativeView, CreativePage, ReviewPage
+from silencio_set.creative.schemas import Source, SceneSave, ShotSave, Decision, CreativeView, CreativePage, ReviewPage, SceneLookupPage, DraftCreate
+from silencio_set.crews.schemas import clean_text
+from pydantic import AfterValidator
+from typing import Annotated
 from silencio_set.tasks.schemas import VersionInput
 from silencio_set.creative.casting_schemas import CastingPage, CastingSave, CastingResult, ActorPage, CastingScriptPage
 from silencio_set.creative.source_schemas import SourceAssessment, SourceReviewInput, SourceReviewPage, SourceImpactPage
+from silencio_set.creative.generation import GenerationRequest, GenerationResult, generate
 
 class CreativeKindConvertor(Convertor):
     regex = 'breakdowns|storyboards'
@@ -64,6 +68,14 @@ async def casting_scripts(crew_id: UUID, request: Request, page: Page=1,
     return await run(request, user, instance, 'read', crew_id, 'casting', page=page)
 
 
+@router.get('/creative-scenes', response_model=Envelope[SceneLookupPage])
+async def find_scenes(crew_id: UUID, request: Request, keyword: Annotated[str, AfterValidator(lambda value: clean_text(value, 100))],
+                      script_id: UUID | None = None, page: Page = 1,
+                      user=Depends(completed_user), instance=Depends(service)):
+    return await run(request, user, instance, 'find_scenes', crew_id, 'breakdowns',
+        keyword=keyword, script_id=script_id, page=page, page_size=10)
+
+
 @router.get('/scripts/{object_id}/casting', response_model=Envelope[CastingPage])
 async def casting_list(crew_id: UUID, object_id: UUID, request: Request, page: Page=1,
                        user=Depends(completed_user), instance=Depends(service)):
@@ -100,6 +112,24 @@ async def reviews(crew_id: UUID,kind: Kind,object_id: UUID,request: Request,page
 @router.post('/{kind:creative_kind}',response_model=Envelope[CreativeView],status_code=201,dependencies=[Depends(csrf_browser)])
 async def create(crew_id: UUID,kind: Kind,request: Request,body: Source,idempotency_key: IdempotencyKey,user=Depends(completed_user),instance=Depends(service)):
     return await run(request,user,instance,'create',crew_id,kind,body=body,idempotency_key=str(idempotency_key))
+
+
+@router.post('/{kind:creative_kind}/generate', response_model=Envelope[GenerationResult], dependencies=[Depends(csrf_browser)])
+async def generate_creative(crew_id: UUID, kind: Kind, body: GenerationRequest, request: Request,
+                            user=Depends(completed_user), instance=Depends(service), auth=Depends(auth_service)):
+    diane = request.app.state.diane
+    if diane is None:
+        raise AuthError(503, 'DIANE_DISABLED', '请先启用Diane')
+    await auth.cache.limit('creative-generation', client_ip(request), str(user.id), ip_limit=12, identity_limit=6)
+    result = await generate(diane, instance, user, crew_id, kind, body, request.state.request_id)
+    return Envelope(data=result, request_id=request.state.request_id)
+
+
+@router.post('/{kind:creative_kind}/drafts', response_model=Envelope[CreativeView], status_code=201, dependencies=[Depends(csrf_browser)])
+async def create_draft_with_content(crew_id: UUID, kind: Kind, body: DraftCreate, request: Request,
+                                    idempotency_key: IdempotencyKey, user=Depends(completed_user), instance=Depends(service)):
+    return await run(request, user, instance, 'create', crew_id, kind,
+        body=body, idempotency_key=str(idempotency_key))
 
 
 @router.put('/breakdowns/{object_id}',response_model=Envelope[CreativeView],dependencies=[Depends(csrf_browser)])

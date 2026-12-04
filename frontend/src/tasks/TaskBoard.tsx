@@ -149,18 +149,51 @@ function TaskDetails({ crewId, userId, taskId, onClose, onChanged }: { crewId: s
   const history = useQuery({ queryKey: ['crews', userId, crewId, 'tasks', 'history', taskId, historyPage], queryFn: ({ signal }) => tasks.history(crewId, taskId, historyPage!, signal), enabled: historyPage !== null && !detail.isError, retry: false })
   useBusinessSession(detail.error ?? history.error)
   const data = detail.isError ? undefined : detail.data
+  const task = data?.task
+  const workflowActions = task?.allowed_actions.filter(item =>
+    item !== 'edit' && item !== 'cancel' && !(item === 'start' && task.requires_review === false)) ?? []
   return <><Modal title="任务详情" open={action === null} footer={null} onCancel={onClose} width={920} className="task-detail-modal">
     <ErrorNotice error={detail.error} />{detail.isPending && <p role="status">正在读取任务…</p>}
-    {!data && <Button loading={detail.isFetching} onClick={() => { void detail.refetch() }}>刷新任务详情</Button>}
-    {data && <div className="task-detail"><div className="task-detail-heading"><div><p className="eyebrow">{taskStatusNames[data.task.status]}</p><h3>{data.task.title}</h3></div><Button loading={detail.isFetching} onClick={() => { void detail.refetch() }}>刷新任务详情</Button></div>
-      <dl className="task-detail-meta"><div><dt>负责人</dt><dd>{data.member_names[data.task.owner_member_id] ?? '成员资料暂不可用'}</dd></div><div><dt>{data.task.requires_review === false ? '完成方式' : '确认人'}</dt><dd>{data.task.requires_review === false ? '负责人直接完成' : data.member_names[data.task.reviewer_member_id] ?? '成员资料暂不可用'}</dd></div><div><dt>截止时间 · 北京时间</dt><dd>{formatDate(data.task.due_at)}</dd></div></dl>
-      <section className="task-description-section"><h4>任务内容</h4><p className="task-text">{data.task.description || '未填写任务说明'}</p>{data.task.collaborator_member_ids.length > 0 && <p className="caption">协作人：{data.task.collaborator_member_ids.map(id => data.member_names[id] ?? '成员资料暂不可用').join('、')}</p>}</section>
-      {data.task.cancel_reason && <p className="task-text">取消原因：{data.task.cancel_reason}</p>}
-      {data.current_submission && <SubmissionRecord item={data.current_submission} />}
-      <div className="task-detail-actions"><div className="member-actions">{data.task.allowed_actions.filter(item => item === 'edit' || item === 'cancel').map(item => <Button danger={item === 'cancel'} key={item} onClick={() => setAction(item)}>{actionNames[item]}</Button>)}</div><div className="member-actions">{data.task.allowed_actions.filter(item => item !== 'edit' && item !== 'cancel' && !(item === 'start' && data.task.requires_review === false)).map(item => <Button type="primary" key={item} onClick={() => setAction(item)}>{item === 'submit' && data.task.requires_review === false ? '完成任务' : actionNames[item]}</Button>)}</div></div>
-      {data.submission_count > 0 && <Button onClick={() => setHistoryPage(1)}>查看历次提交</Button>}
+    {detail.isError && <Button loading={detail.isFetching} onClick={() => { void detail.refetch() }}>刷新任务详情</Button>}
+    {data && task && <div className="task-detail">
+      <header className="task-detail-heading">
+        <div><span className="detail-status">{taskStatusNames[task.status]}</span><h3>{task.title}</h3></div>
+        <div className="member-actions">
+          {workflowActions.map(item => <Button type="primary" key={item} onClick={() => setAction(item)}>
+            {item === 'submit' && task.requires_review === false ? '完成任务' : actionNames[item]}
+          </Button>)}
+        </div>
+      </header>
+      <dl className="task-detail-meta">
+        <div><dt>负责人</dt><dd>{data.member_names[task.owner_member_id] ?? '成员资料暂不可用'}</dd></div>
+        <div><dt>截止时间 · 北京时间</dt><dd>{formatDate(task.due_at)}</dd></div>
+        <div><dt>{task.requires_review === false ? '完成方式' : '确认人'}</dt>
+          <dd>{task.requires_review === false ? '负责人直接完成' : data.member_names[task.reviewer_member_id] ?? '成员资料暂不可用'}</dd>
+        </div>
+      </dl>
+      <div className="task-detail-body">
+        <section className="task-description-section">
+          <h4>任务内容</h4><p className="task-text">{task.description || '未填写任务说明'}</p>
+          {task.collaborator_member_ids.length > 0 && <p className="caption">协作人：{task.collaborator_member_ids.map(id => data.member_names[id] ?? '成员资料暂不可用').join('、')}</p>}
+          {task.cancel_reason && <p className="task-text">取消原因：{task.cancel_reason}</p>}
+        </section>
+        {data.current_submission && <section className="task-current-submission">
+          <h4>最新提交</h4><SubmissionRecord item={data.current_submission} />
+        </section>}
+      </div>
+      <div className="task-detail-actions">
+        <div className="member-actions">
+          <Button type="text" loading={detail.isFetching} onClick={() => { void detail.refetch() }}>刷新任务详情</Button>
+          {data.submission_count > 0 && <Button type="text" aria-expanded={historyPage !== null} onClick={() => setHistoryPage(historyPage === null ? 1 : null)}>
+            {historyPage === null ? '查看历次提交' : '收起提交历史'}
+          </Button>}
+        </div>
+        <div className="member-actions">{task.allowed_actions.filter(item => item === 'edit' || item === 'cancel').map(item =>
+          <Button danger={item === 'cancel'} key={item} onClick={() => setAction(item)}>{actionNames[item]}</Button>
+        )}</div>
+      </div>
     </div>}
-    {data && historyPage !== null && <section><h3>提交历史</h3><ErrorNotice error={history.error} />{!history.isError && history.data && <>
+    {data && historyPage !== null && <section className="task-history"><h3>提交历史</h3><ErrorNotice error={history.error} />{history.isPending && <p role="status">正在读取提交历史…</p>}{!history.isError && history.data && <>
       {history.data.items.map(item => <SubmissionRecord key={item.id} item={item} />)}<div className="list-pagination"><Button disabled={historyPage === 1 || history.isFetching} onClick={() => setHistoryPage(historyPage - 1)}>较新提交</Button><span>第 {historyPage} 页</span><Button disabled={historyPage * 20 >= history.data.total || history.isFetching} onClick={() => setHistoryPage(historyPage + 1)}>较早提交</Button></div>
     </>}</section>}
   </Modal>{data && action && <TaskEditor key={`${taskId}-${action}`} crewId={crewId} initial={data} action={action} onClose={() => setAction(null)} onReload={async () => {

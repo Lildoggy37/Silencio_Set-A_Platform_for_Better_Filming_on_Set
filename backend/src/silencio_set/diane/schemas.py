@@ -25,7 +25,9 @@ class DianeStatus(BaseModel):
 
 
 class Evidence(BaseModel):
-    kind: Literal['tasks', 'task', 'resources', 'resource', 'plans', 'plan', 'plan_version', 'availability', 'creative', 'changes', 'members']
+    kind: Literal['tasks', 'task', 'resources', 'resource', 'plans', 'plan', 'plan_version', 'availability',
+        'creative', 'changes', 'members', 'call_sheet', 'resource_reservations', 'resource_checkouts',
+        'scripts', 'breakdown', 'storyboard']
     label: str
     record_id: UUID | None = None
 

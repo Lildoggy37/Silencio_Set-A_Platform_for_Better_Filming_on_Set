@@ -115,7 +115,8 @@ class CallSheetRepository:
             check_version(version, expected_lock_version)
             return ExportSnapshot(version=await view(session, version), exported_at=await session.scalar(select(func.clock_timestamp())))
 
-    async def read(self, user_id, crew_id, *, plan_id=None, sheet_id=None, version_id=None, history=False, page=1, page_size=20):
+    async def read(self, user_id, crew_id, *, plan_id=None, sheet_id=None, version_id=None, shooting_date=None,
+                   history=False, page=1, page_size=20):
         async with self.sessions() as session, session.begin():
             actor = await resource_actor(session, user_id, crew_id, writing=True)
             require_reader(actor)
@@ -137,6 +138,8 @@ class CallSheetRepository:
             else:
                 await scoped(session, ShootingPlan, crew_id, plan_id)
                 query = select(CallSheet).where(CallSheet.crew_id == crew_id, CallSheet.plan_id == plan_id)
+                if shooting_date is not None:
+                    query = query.where(CallSheet.shooting_date == shooting_date)
                 if not full:
                     related = select(CallSheetVersion.call_sheet_id).where(CallSheetVersion.id.in_(received_versions(crew_id, actor)), CallSheetVersion.crew_id == crew_id)
                     query = query.where(CallSheet.id.in_(related))

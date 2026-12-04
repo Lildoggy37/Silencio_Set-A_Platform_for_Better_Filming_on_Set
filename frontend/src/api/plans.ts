@@ -13,7 +13,7 @@ export type PlanPublishBody = { expected_lock_version: number; expected_current_
 export type PlanWithdrawBody = { expected_lock_version: number; reason: string }
 export type PlanWithdrawalResult = { withdrawn_version_id: string; lock_version: number; withdrawn_at: string; withdrawal_reason: string; affected_call_sheet_version_ids: string[]; notification_status: string }
 export type PlanPublication = { published_version_id: string; status: 'published'; lock_version: number; previous_published_version_id: string | null; notification_status: string }
-export type NextShoot = { session_id: string; plan_name: string; scene_label: string; location_name: string; starts_at: string; ends_at: string; review_reasons: string[] }
+export type NextShoot = { session_id: string; plan_id: string; plan_name: string; version_id: string; version_no: number; scene_label: string; location_name: string | null; starts_at: string; ends_at: string; review_reasons: string[] }
 export type PlanChoiceKind = 'scenes' | 'members' | 'resources' | 'reservations'
 export type PlanChoice = { id: string; label: string; resource_type: string | null; unit: string | null; membership_joined_at: string | null; quantity: number | null }
 export type PlanCommand = { action: 'create' | 'version' | 'save'; target: string | null; body: Record<string, unknown>; key: string }
@@ -24,7 +24,7 @@ export function createPlanClient(http: HttpClient) {
     list: (crew: string, page: number, signal?: AbortSignal) => http.request(`${base(crew)}/shooting-plans?page=${page}&page_size=20`, { signal }) as Promise<Page<Plan>>,
     plan: (crew: string, id: string, signal?: AbortSignal) => http.request(`${base(crew)}/shooting-plans/${id}`, { signal }) as Promise<Plan>,
     versions: (crew: string, plan: string, page: number, signal?: AbortSignal) => http.request(`${base(crew)}/shooting-plans/${plan}/versions?page=${page}&page_size=20`, { signal }) as Promise<Page<PlanVersionSummary>>,
-    get: (crew: string, id: string) => http.request(`${base(crew)}/plan-versions/${id}`) as Promise<PlanVersion>,
+    get: (crew: string, id: string, signal?: AbortSignal) => http.request(`${base(crew)}/plan-versions/${id}`, { signal }) as Promise<PlanVersion>,
     next: (crew: string, signal?: AbortSignal) => http.request(`${base(crew)}/shooting-sessions/next`, { signal }) as Promise<NextShoot | null>,
     choices: (crew: string, kind: PlanChoiceKind, page: number, resource?: string, signal?: AbortSignal) => http.request(`${base(crew)}/shooting-plan-options/${kind}?page=${page}&page_size=20${resource ? `&resource_id=${resource}` : ''}`, { signal }) as Promise<Page<PlanChoice>>,
     check: (crew: string, id: string, version: number) => http.mutate(`${base(crew)}/plan-versions/${id}/preflight`, { expected_lock_version: version }) as Promise<PlanCheck>,

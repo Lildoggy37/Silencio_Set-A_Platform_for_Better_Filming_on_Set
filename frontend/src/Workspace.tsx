@@ -11,9 +11,12 @@ import { MemberExitDialog } from './crews/MemberExitDialog'
 import { TaskBoard } from './tasks/TaskBoard'
 import { NotificationCenter } from './notifications/NotificationCenter'
 import { AvailabilityPanel } from './availability/AvailabilityPanel'
-import { ResourceBoard } from './resources/ResourceBoard'
+import { ResourceBoard, type ResourceSection } from './resources/ResourceBoard'
 import { ScriptLibrary } from './scripts/ScriptLibrary'
+import { CreativeEvidenceDialog } from './scripts/CreativeEvidenceDialog'
+import type { CreativeKind } from './api/creative'
 import { PlanBoard } from './plans/PlanBoard'
+import { CallSheetEvidenceDialog } from './plans/CallSheetBoard'
 import { ChangeWorkbench } from './changes/ChangeWorkbench'
 import type { PlanTarget } from './api/changes'
 import { DianeLauncher } from './diane/DianeLauncher'
@@ -74,10 +77,11 @@ export default function Workspace({ user, preview, onAccount, initialCrewId }: {
   const [picker, setPicker] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const [taskToOpen, setTaskToOpen] = useState<string | null>(null)
-  const [resourceToOpen, setResourceToOpen] = useState<string | null>(null)
-  const [resourceType, setResourceType] = useState<string | undefined>()
+  const [resourceToOpen, setResourceToOpen] = useState<{ id: string; type?: string; section?: ResourceSection } | null>(null)
   const [planTarget, setPlanTarget] = useState<(PlanTarget & { key: string }) | null>(null)
+  const [callSheetToOpen, setCallSheetToOpen] = useState<string | null>(null)
   const [scriptTarget, setScriptTarget] = useState<{ id: string; key: string } | null>(null)
+  const [creativeTarget, setCreativeTarget] = useState<{ kind: CreativeKind; id: string; parentId?: string } | null>(null)
   const [calendar, setCalendar] = useState<'own' | 'crew' | null>(null)
   const cache = useQueryClient()
   const [crewId, setCrewId] = useState<string | null>(initialCrewId ?? null)
@@ -90,11 +94,13 @@ export default function Workspace({ user, preview, onAccount, initialCrewId }: {
   const shoot = nextShoot.isError ? undefined : nextShoot.data
   const shootDate = shoot ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' }).format(new Date(shoot.starts_at)).replace('/', '.') : null
   const openTask = (id: string) => { setLeaving(false); setDialog(null); setTab('总览'); setTaskToOpen(id) }
-  const openResource = (id: string, type?: string) => { setResourceType(type); setLeaving(false); setDialog(null); setTab('资源'); setResourceToOpen(id) }
+  const openResource = (id: string, type?: string, section?: ResourceSection) => {
+    setLeaving(false); setDialog(null); setTab('资源'); setResourceToOpen({ id, type, section })
+  }
   const openPlan = (target: PlanTarget) => { setLeaving(false); setDialog(null); setPlanTarget({ ...target, key: crypto.randomUUID() }); setTab('排期') }
   const openScript = (id: string) => { setScriptTarget({ id, key: crypto.randomUUID() }); setDialog('项目资料') }
 
-  const chooseCrew = (id: string) => { setLeaving(false); setTaskToOpen(null); setResourceToOpen(null); setDialog(null); setCalendar(null); setPlanTarget(null); setScriptTarget(null); setCrewId(id) }
+  const chooseCrew = (id: string) => { setLeaving(false); setTaskToOpen(null); setResourceToOpen(null); setDialog(null); setCalendar(null); setPlanTarget(null); setCallSheetToOpen(null); setScriptTarget(null); setCreativeTarget(null); setCrewId(id) }
 
   return <>
 
@@ -117,12 +123,27 @@ export default function Workspace({ user, preview, onAccount, initialCrewId }: {
         <aside className="shoot-panel" aria-labelledby="shoot-title">
           <span className="eyebrow">NEXT SHOOT</span><h2 id="shoot-title">下一次拍摄</h2>
           <p className="shoot-day" data-empty={!shoot}>{shootDate ?? (nextShoot.isError ? '读取失败' : selected && nextShoot.isFetching ? '读取中' : '待安排')}</p><span className="shoot-day-caption">{shoot ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', weekday: 'long' }).format(new Date(shoot.starts_at)) : nextShoot.isError ? '请重新读取排期' : '尚无可展示的已发布拍摄日'}</span>
-          <div className="shoot-empty"><hr /><p>{shoot ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(shoot.starts_at)) : '拍摄时间待定'}</p><span>{shoot ? `${shoot.location_name} · ${shoot.scene_label}` : '发布排期后显示拍摄时间及场地'}</span>{shoot && shoot.review_reasons.length > 0 && <p>排期待复核</p>}{nextShoot.isError && <Button onClick={() => { void nextShoot.refetch() }}>重新读取排期</Button>}</div>
+          <div className="shoot-empty">
+            <hr />
+            <p>{shoot ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(shoot.starts_at)) : '拍摄时间待定'}</p>
+            <span>{shoot ? [shoot.location_name, shoot.scene_label].filter(Boolean).join(' · ') : '发布排期后显示拍摄时间及场地'}</span>
+            {shoot && shoot.review_reasons.length > 0 && <p>排期待复核</p>}
+            {shoot?.version_id && <Button type="link" className="next-shoot-link" onClick={() => openPlan({ planId: shoot.plan_id, versionId: shoot.version_id })}>查看这版排期 ↗</Button>}
+            {nextShoot.isError && <Button onClick={() => { void nextShoot.refetch() }}>重新读取排期</Button>}
+          </div>
     {selected && <DianeLauncher key={`${user!.id}-${selected.id}`} crewId={selected.id} userId={user!.id} crewName={selected.name} projectName={selected.project_name} canManage={selected.permissions.includes('task.manage')} selfMemberId={selected.membership.id} onSource={source => {
       if (source.kind === 'task' && source.record_id) openTask(source.record_id)
       else if (source.kind === 'resource' && source.record_id) openResource(source.record_id)
+      else if (source.kind === 'resource_reservations' && source.record_id) openResource(source.record_id, undefined, 'reservations')
+      else if (source.kind === 'resource_checkouts' && source.record_id) openResource(source.record_id, undefined, 'custody')
       else if (source.kind === 'resources') setTab('资源')
+      else if (source.kind === 'plan_version' && source.record_id) openPlan({ versionId: source.record_id })
       else if (source.kind === 'plans') setTab('排期')
+      else if ((source.kind === 'breakdown' || source.kind === 'storyboard') && source.record_id) {
+        setCreativeTarget({ kind: source.kind === 'breakdown' ? 'breakdowns' : 'storyboards', id: source.record_id })
+      }
+      else if (source.kind === 'scripts') setDialog('项目资料')
+      else if (source.kind === 'call_sheet' && source.record_id) setCallSheetToOpen(source.record_id)
       else if (source.kind === 'members') setTab('成员')
       else if (source.kind === 'availability') setCalendar('crew')
       else setTab('总览')
@@ -146,7 +167,7 @@ export default function Workspace({ user, preview, onAccount, initialCrewId }: {
             ? <MemberDirectory key={selected.id} userId={user!.id} crewId={selected.id} selfMemberId={selected.membership.id} canAuthorize={selected.permissions.includes('member.authorize')} canInvite={selected.permissions.includes('member.invite')} canRemove={selected.permissions.includes('member.remove')} onOpenTask={openTask} onOpenResource={openResource} onAccessChanged={async () => { await detail.refetch() }} />
             : <p className="module-note">当前没有查看成员目录的权限。</p> : <>
           {tab === '资源' && selected ? selected.permissions.includes('resource.read')
-            ? <ResourceBoard key={selected.id} crewId={selected.id} userId={user!.id} self={selected.membership} canCreate={selected.membership.role_codes.includes('producer') && selected.permissions.includes('resource.manage')} openResourceId={resourceToOpen} openResourceType={resourceType} onResourceOpened={() => setResourceToOpen(null)} />
+            ? <ResourceBoard key={selected.id} crewId={selected.id} userId={user!.id} self={selected.membership} canCreate={selected.membership.role_codes.includes('producer') && selected.permissions.includes('resource.manage')} openResourceId={resourceToOpen?.id} openResourceType={resourceToOpen?.type} openResourceSection={resourceToOpen?.section} onResourceOpened={() => setResourceToOpen(null)} />
             : <p className="module-note">当前没有查看资源的权限。</p>
             : tab === '总览' && selected ? selected.permissions.some(code => ['task.read', 'task.manage'].includes(code))
             ? <TaskBoard key={selected.id} crewId={selected.id} userId={user!.id} canManage={selected.permissions.includes('task.manage')} openTaskId={taskToOpen} onTaskOpened={() => setTaskToOpen(null)} />
@@ -162,6 +183,13 @@ export default function Workspace({ user, preview, onAccount, initialCrewId }: {
       <details className="system-details"><summary>服务连接状态</summary><ServiceStatus /></details>
       <footer className="page-footer"><span>SILENCIO SET / LOCAL DEVELOPMENT</span><span>Silencio Set · 筹备协作</span></footer>
     </main>
+    {selected && callSheetToOpen && <CallSheetEvidenceDialog crewId={selected.id} userId={user!.id} versionId={callSheetToOpen} onClose={() => setCallSheetToOpen(null)} />}
+    {selected && creativeTarget && <CreativeEvidenceDialog key={`${creativeTarget.kind}-${creativeTarget.id}`} crewId={selected.id}
+      userId={user!.id} kind={creativeTarget.kind} objectId={creativeTarget.id} onClose={() => setCreativeTarget(null)}
+      canReadStoryboards={selected.permissions.includes('storyboard.read')}
+      onStoryboard={id => setCreativeTarget({ kind: 'storyboards', id, parentId: creativeTarget.id })}
+      onBack={creativeTarget.parentId ? () => setCreativeTarget({ kind: 'breakdowns', id: creativeTarget.parentId! }) : undefined}
+      onScript={id => { setCreativeTarget(null); openScript(id) }} />}
     {user && !preview && <CrewPicker open={picker} userId={user.id} currentCrewId={crewId ?? undefined} onClose={() => setPicker(false)} onSelect={chooseCrew} />}
     {calendar && selected && <AvailabilityPanel key={`${selected.id}-${calendar}`} crewId={selected.id} userId={user!.id} selfMemberId={selected.membership.id} mode={calendar} onClose={() => setCalendar(null)} />}
     {leaving && selected && <MemberExitDialog key={selected.id} crewId={selected.id} member={selected.membership} removing={false} onClose={() => setLeaving(false)} onOpenTask={openTask} onOpenResource={openResource}

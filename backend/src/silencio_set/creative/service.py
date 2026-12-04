@@ -16,6 +16,11 @@ class CreativeService:
     async def execute(self, user, action, request_id, *, crew_id, kind, **options):
         try:
             require_completed_profile(user)
+            if action == 'generation_source':
+                from silencio_set.creative.generation import source_context
+                return await source_context(self.repository, user.id, crew_id, kind, options['body'])
+            if action == 'find_scenes':
+                return await self.repository.find_scenes(user.id, crew_id, **options)
             if action in {'source_assessment', 'source_impacts', 'source_history', 'source_review'}:
                 from silencio_set.creative import source_reviews
                 if action == 'source_review':

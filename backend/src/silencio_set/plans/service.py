@@ -12,7 +12,7 @@ class PlanService:
     async def execute(self, user, action, request_id, *, crew_id, **options):
         try:
             require_completed_profile(user)
-            if action in {'read', 'choices', 'preflight', 'next', 'get_plan'}:
+            if action in {'read', 'choices', 'preflight', 'next', 'get_plan', 'find_scene_schedule'}:
                 return await getattr(self.repository, action)(user.id, crew_id, **options)
             if action == 'publish':
                 from silencio_set.plans.publication import publish

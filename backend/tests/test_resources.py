@@ -86,10 +86,10 @@ def setup_repository(monkeypatch, *, permissions=None, roles=None, scope=None):
         frozenset(roles if roles is not None else {"producer", "admin"}), EPOCH)
     resource = Resource(id=uuid4(), crew_id=person.crew_id, name="摄影机", resource_type="equipment", unit="台",
         total_quantity=2, manager_member_id=person.id, created_by_member_id=person.id, status="available", description=None,
-        lock_version=1, created_at=hour(0), updated_at=hour(0))
+        approval_policy="manual", lock_version=1, created_at=hour(0), updated_at=hour(0))
     booking = Reservation(id=uuid4(), crew_id=person.crew_id, resource_id=resource.id, applicant_member_id=person.id,
         applicant_membership_joined_at=EPOCH, starts_at=hour(1), ends_at=hour(3), quantity=1, status="pending",
-        lock_version=1, created_at=hour(0), updated_at=hour(0))
+        confirmation_mode="manual", lock_version=1, created_at=hour(0), updated_at=hour(0))
     monkeypatch.setattr(module, "resource_actor", AsyncMock(return_value=actor))
     monkeypatch.setattr(module, "scope_codes", AsyncMock(return_value=set(scope if scope is not None else {"reservation.review"})))
     monkeypatch.setattr(module, "active_member", AsyncMock(return_value=person))
@@ -147,7 +147,8 @@ def test_management_and_review_require_distinct_capabilities_and_object_scope():
 
 
 def test_apply_is_pending_and_does_not_reserve_capacity_before_approval(monkeypatch):
-    repo, session, _, person, _, resource, _ = setup_repository(monkeypatch)
+    repo, session, _, person, _, resource, _ = setup_repository(monkeypatch, permissions={"resource.read", "reservation.apply"}, roles={"staff"}, scope=set())
+    resource.manager_member_id = uuid4()
     result = mutate(repo, person, "apply", ReservationCreate(resource_id=resource.id, starts_at=hour(1), ends_at=hour(3), quantity=2))
     assert result.status == "pending" and result.reviewed_by is None
     session.scalars.assert_not_awaited()
@@ -309,7 +310,8 @@ def test_scope_epoch_does_not_restore_review_when_member_rejoins(monkeypatch):
     factory, session, _ = fake_session_factory()
     person = CrewMember(id=uuid4(), crew_id=uuid4(), display_name='摄影', status='active', joined_at=EPOCH, lock_version=1)
     row = Resource(id=uuid4(), crew_id=person.crew_id, name='灯', resource_type='equipment', unit='盏', total_quantity=1,
-        status='available', description=None, manager_member_id=person.id, lock_version=1, created_at=hour(0), updated_at=hour(0))
+        status='available', description=None, approval_policy='manual', manager_member_id=person.id,
+        lock_version=1, created_at=hour(0), updated_at=hour(0))
     grant = ResourceScopeGrant(resource_id=row.id, member_id=person.id, permission_code='reservation.review', membership_joined_at=EPOCH - timedelta(days=1))
     session.scalars.side_effect = [Mock(all=Mock(return_value=[person])), Mock(all=Mock(return_value=[grant]))]
     monkeypatch.setattr(module, 'permissions_for', AsyncMock(return_value={person.id: frozenset({'reservation.review'})}))

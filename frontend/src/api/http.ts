@@ -104,6 +104,7 @@ const messages: Record<string, string> = {
   PROPOSAL_STALE: '相关成员或权限已变化，请重新拟定并确认。',
   PROPOSAL_DEADLINE_PASSED: '任务截止时间已过，请重新拟定。',
   DIANE_DISABLED: 'Diane 尚未启用。',
+  CREATIVE_SOURCE_TOO_LARGE: '选定剧本内容过长，请缩小段落范围；分镜生成请先将过长场戏拆分。',
   DIANE_BACKGROUND_DISABLED: 'Diane 后台执行尚未启用。',
   CONVERSATION_BUSY: '这段对话仍在处理上一条消息。',
   DIANE_BUSY: 'Diane 正在处理其他查询，请稍后再试。',

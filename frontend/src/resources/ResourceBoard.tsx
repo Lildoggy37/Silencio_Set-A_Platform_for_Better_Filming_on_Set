@@ -21,24 +21,42 @@ const actionNames = { create: '登记资源', edit: '编辑资源', authorize: '
 type Action = keyof typeof actionNames
 type Manager = Pick<Member, 'id' | 'display_name' | 'lock_version'>
 type Draft = { action: Action; resource?: Resource; booking?: Reservation }
+export type ResourceSection = 'overview' | 'reservations' | 'capacity' | 'custody'
+const detailSections: { id: ResourceSection; label: string }[] = [
+  { id: 'overview', label: '基本资料' },
+  { id: 'reservations', label: '预约记录' },
+  { id: 'capacity', label: '时段余量' },
+  { id: 'custody', label: '实物借还' },
+]
 
 function Pager({ page, total, fetching, onPage }: { page: number; total: number; fetching: boolean; onPage: (page: number) => void }) {
   return <div className="list-pagination"><Button disabled={page === 1 || fetching} onClick={() => onPage(page - 1)}>上一页</Button><span>第 {page} 页 · 共 {total} 项</span><Button disabled={page * 20 >= total || fetching} onClick={() => onPage(page + 1)}>下一页</Button></div>
 }
 
-export function ResourceBoard({ crewId, userId, self, canCreate, openResourceId, openResourceType, onResourceOpened }: {
-  crewId: string; userId: string; self: Member; canCreate: boolean; openResourceId?: string | null; openResourceType?: string; onResourceOpened?: () => void
+export function ResourceBoard({ crewId, userId, self, canCreate, openResourceId, openResourceType, openResourceSection, onResourceOpened }: {
+  crewId: string; userId: string; self: Member; canCreate: boolean; openResourceId?: string | null; openResourceType?: string;
+  openResourceSection?: ResourceSection; onResourceOpened?: () => void
 }) {
   const { resources } = useAuth()
   const cache = useQueryClient()
   const [page, setPage] = useState(1)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<{ id: string; section: ResourceSection } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [category, setCategory] = useState('reusable')
   const [stockToOpen, setStockToOpen] = useState<string | null>(null)
   const list = useQuery({ queryKey: ['crews', userId, crewId, 'resources', page], queryFn: ({ signal }) => resources.list(crewId, page, signal), enabled: category === 'reusable', retry: false })
   useBusinessSession(list.error)
-  useEffect(() => { if (openResourceId) { if (openResourceType === 'consumable') { setCategory('consumables'); setStockToOpen(openResourceId) } else { setCategory('reusable'); setSelected(openResourceId) } onResourceOpened?.() } }, [openResourceId, openResourceType, onResourceOpened])
+  useEffect(() => {
+    if (!openResourceId) return
+    if (openResourceType === 'consumable') {
+      setCategory('consumables')
+      setStockToOpen(openResourceId)
+    } else {
+      setCategory('reusable')
+      setSelected({ id: openResourceId, section: openResourceSection ?? 'overview' })
+    }
+    onResourceOpened?.()
+  }, [openResourceId, openResourceType, openResourceSection, onResourceOpened])
   async function saved() { setDraft(null); await cache.invalidateQueries({ queryKey: ['crews', userId, crewId] }) }
   return <div className="resource-board">
     <div className="workspace-tabs" aria-label="资源分类"><Button aria-pressed={category === 'reusable'} onClick={() => setCategory('reusable')}>设备与场地</Button><Button aria-pressed={category === 'consumables'} onClick={() => setCategory('consumables')}>耗材库存</Button></div>
@@ -47,27 +65,30 @@ export function ResourceBoard({ crewId, userId, self, canCreate, openResourceId,
     <p className="caption">查看设备、道具与场地，进入详情申请预约或查看勘景资料。</p>
     <ErrorNotice error={list.error} />
     {list.isPending && <p role="status">正在读取资源…</p>}
-    {!list.isError && list.data && <>{list.data.items.length === 0 ? <p className="empty-state">尚未登记资源。</p> : <div className="directory-scroll"><table className="resource-table"><caption className="sr-only">设备、道具与场地资源</caption><thead><tr><th>资源 / 登记数量</th><th>负责人</th><th>预约状态</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{list.data.items.map(row => <tr key={row.id}><td><strong>{row.name}</strong><span className="resource-meta">{resourceTypes[row.resource_type]} · {row.total_quantity} {row.unit}</span><span className="resource-meta">{row.approval_policy === 'automatic' ? '无冲突即可预约' : '需负责人确认'}</span></td><td>{row.manager_display_name}</td><td><span className="resource-state"><span aria-hidden="true">{row.status !== 'available' ? '—' : row.review_ready ? '○' : '△'}</span>{row.status === 'available' ? '可预约' : '已停用'}</span>{row.approval_policy !== 'automatic' && !row.review_ready && <span className="resource-meta">待授权审批人</span>}</td><td><Button type="text" aria-label={`查看资源${row.name}`} onClick={() => setSelected(row.id)}>查看详情 ↗</Button></td></tr>)}</tbody></table></div>}<Pager page={page} total={list.data.total} fetching={list.isFetching} onPage={setPage} /></>}
-    {selected && <ResourceDetail key={selected} crewId={crewId} userId={userId} resourceId={selected} onClose={() => setSelected(null)} onAction={setDraft} />}
+    {!list.isError && list.data && <>{list.data.items.length === 0 ? <p className="empty-state">尚未登记资源。</p> : <div className="directory-scroll"><table className="resource-table"><caption className="sr-only">设备、道具与场地资源</caption><thead><tr><th>资源 / 登记数量</th><th>负责人</th><th>预约状态</th><th><span className="sr-only">操作</span></th></tr></thead><tbody>{list.data.items.map(row => <tr key={row.id}><td><strong>{row.name}</strong><span className="resource-meta">{resourceTypes[row.resource_type]} · {row.total_quantity} {row.unit}</span><span className="resource-meta">{row.approval_policy === 'automatic' ? '无冲突即可预约' : '需负责人确认'}</span></td><td>{row.manager_display_name}</td><td><span className="resource-state"><span aria-hidden="true">{row.status !== 'available' ? '—' : row.review_ready ? '○' : '△'}</span>{row.status === 'available' ? '可预约' : '已停用'}</span>{row.approval_policy !== 'automatic' && !row.review_ready && <span className="resource-meta">待授权审批人</span>}</td><td><Button type="text" aria-label={`查看资源${row.name}`} onClick={() => setSelected({ id: row.id, section: 'overview' })}>查看详情 ↗</Button></td></tr>)}</tbody></table></div>}<Pager page={page} total={list.data.total} fetching={list.isFetching} onPage={setPage} /></>}
+    {selected && <ResourceDetail key={`${selected.id}-${selected.section}`} crewId={crewId} userId={userId} resourceId={selected.id} initialSection={selected.section} onClose={() => setSelected(null)} onAction={setDraft} />}
     {draft && <ResourceActionDialog key={`${draft.action}-${draft.resource?.id ?? 'new'}-${draft.booking?.id ?? ''}`} crewId={crewId} userId={userId} self={self} draft={draft} onClose={() => setDraft(null)} onSaved={saved} />}
     </>}
   </div>
 }
 
-function ResourceDetail({ crewId, userId, resourceId, onClose, onAction }: { crewId: string; userId: string; resourceId: string; onClose: () => void; onAction: (draft: Draft) => void }) {
+function ResourceDetail({ crewId, userId, resourceId, initialSection, onClose, onAction }: {
+  crewId: string; userId: string; resourceId: string; initialSection: ResourceSection; onClose: () => void; onAction: (draft: Draft) => void
+}) {
   const { resources } = useAuth()
   const [page, setPage] = useState(1)
   const [checkoutBooking, setCheckoutBooking] = useState<Reservation | null>(null)
   const [start, setStart] = useState(() => local(nextDay()))
   const [end, setEnd] = useState(() => local(new Date(nextDay().getTime() + 3_600_000)))
   const [range, setRange] = useState<CalendarRange | null>(null)
-  const [section, setSection] = useState('overview')
+  const [requestedSection, setSection] = useState(initialSection)
   const [error, setError] = useState<unknown>(null)
   const detail = useQuery({ queryKey: ['crews', userId, crewId, 'resource', resourceId], queryFn: ({ signal }) => resources.get(crewId, resourceId, signal), retry: false })
-  const bookings = useQuery({ queryKey: ['crews', userId, crewId, 'reservations', resourceId, page], queryFn: ({ signal }) => resources.reservations(crewId, resourceId, page, signal), enabled: !!detail.data && !detail.isError, retry: false })
-  const capacity = useQuery({ queryKey: ['crews', userId, crewId, 'resource-capacity', resourceId, range], queryFn: ({ signal }) => resources.availability(crewId, resourceId, range!, signal), enabled: !!range && !!detail.data && !detail.isError, retry: false })
-  useBusinessSession(detail.error ?? bookings.error ?? capacity.error)
   const row = detail.isError ? undefined : detail.data
+  const section = row?.resource_type === 'location' && requestedSection === 'custody' ? 'overview' : requestedSection
+  const bookings = useQuery({ queryKey: ['crews', userId, crewId, 'reservations', resourceId, page], queryFn: ({ signal }) => resources.reservations(crewId, resourceId, page, signal), enabled: !!row && section === 'reservations', retry: false })
+  const capacity = useQuery({ queryKey: ['crews', userId, crewId, 'resource-capacity', resourceId, range], queryFn: ({ signal }) => resources.availability(crewId, resourceId, range!, signal), enabled: !!range && !!detail.data && !detail.isError, retry: false })
+  useBusinessSession(detail.error ?? (section === 'reservations' ? bookings.error : null) ?? capacity.error)
   function check() {
     const left = instant(start), right = instant(end)
     if (!Number.isFinite(left) || !Number.isFinite(right) || right <= left || right - left > 31 * 86_400_000) { setError(new AccountError('VALIDATION_ERROR')); return }
@@ -77,15 +98,50 @@ function ResourceDetail({ crewId, userId, resourceId, onClose, onAction }: { cre
   }
   return <Modal title={row?.name ?? '资源详情'} open width={1120} footer={null} onCancel={onClose} className="resource-detail-modal">
     <div className="resource-detail-content"><ErrorNotice error={detail.error} />{detail.isPending && <p role="status">正在读取资源详情…</p>}
-      {row && <><div className="resource-detail-summary"><div><span>资源类型</span><strong>{resourceTypes[row.resource_type]}</strong></div><div><span>登记总量</span><strong>{row.total_quantity} <small>{row.unit}</small></strong></div><div><span>负责人</span><strong>{row.manager_display_name}</strong></div><div><span>预约方式</span><strong>{row.approval_policy === 'automatic' ? '无冲突即可预约' : '负责人确认'}</strong><small>{row.status === 'available' ? '可预约' : '已停用'}</small>{row.approval_policy !== 'automatic' && !row.review_ready && <small>待管理员确认审批授权</small>}</div></div>
-        <div className="resource-detail-actions"><Button loading={detail.isFetching} onClick={() => { void detail.refetch(); void bookings.refetch(); if (range) void capacity.refetch() }}>重新读取资源</Button><div className="member-actions">{row.allowed_actions.map(action => <Button type={action === 'apply' ? 'primary' : 'default'} key={action} onClick={() => onAction({ action, resource: row })}>{actionNames[action]}</Button>)}</div></div>
-        <div className="workspace-tabs" aria-label="资源详情分类">{[['overview', '基本资料'], ['reservations', '预约记录'], ['capacity', '时段余量'], ...(row.resource_type !== 'location' ? [['custody', '实物借还']] : [])].map(([key, label]) => <Button key={key} aria-pressed={section === key} onClick={() => setSection(key)}>{label}</Button>)}</div>
-        {section === 'overview' && <section className="resource-detail-section"><h3>资源说明</h3><p className="resource-description">{row.description || '尚未补充说明。'}</p>{row.resource_type === 'location' && <LocationPanel crewId={crewId} userId={userId} resourceId={resourceId} />}</section>}
+      {detail.isError && <Button loading={detail.isFetching} onClick={() => { void detail.refetch() }}>重新读取资源</Button>}
+      {row && <>
+        <header className="resource-detail-header">
+          <div className="detail-kicker"><span>{resourceTypes[row.resource_type]}</span><span className="detail-status">
+            {row.status === 'disabled' ? '已停用' : row.approval_policy === 'manual' && !row.review_ready ? '待授权审批人' : '开放预约'}
+          </span></div>
+          <div className="member-actions">
+            <Button type="text" loading={detail.isFetching} onClick={() => { void detail.refetch() }}>重新读取资源</Button>
+            {row.allowed_actions.includes('apply') && <Button type="primary" onClick={() => onAction({ action: 'apply', resource: row })}>申请预约</Button>}
+          </div>
+        </header>
+        <dl className="resource-detail-summary">
+          <div><dt>负责人</dt><dd>{row.manager_display_name}</dd></div>
+          <div><dt>登记总量</dt><dd>{row.total_quantity} <small>{row.unit}</small></dd></div>
+          <div><dt>预约方式</dt><dd>{row.approval_policy === 'automatic' ? '有余量时自动确认' : '需审批人确认'}</dd></div>
+        </dl>
+        <div className="resource-detail-layout">
+          <nav className="resource-detail-nav" aria-label="资源详情分类">
+            {detailSections.filter(item => item.id !== 'custody' || row.resource_type !== 'location').map(item =>
+              <button type="button" key={item.id} aria-pressed={section === item.id} onClick={() => setSection(item.id)}>{item.label}</button>
+            )}
+          </nav>
+          <div className="resource-detail-body">
+        {section === 'overview' && <section className="resource-detail-section">
+          <h3>资源说明</h3><p className="resource-description">{row.description || '尚未补充说明。'}</p>
+          {row.resource_type === 'location' && <LocationPanel crewId={crewId} userId={userId} resourceId={resourceId} />}
+          {row.allowed_actions.some(action => action !== 'apply') && <div className="resource-management">
+            <h3>资源管理</h3>
+            <div className="member-actions">{row.allowed_actions.filter(action => action !== 'apply').map(action =>
+              <Button key={action} onClick={() => onAction({ action, resource: row })}>{actionNames[action]}</Button>
+            )}</div>
+          </div>}
+        </section>}
         {section === 'capacity' && <section className="resource-detail-section" aria-labelledby="capacity-title"><h3 id="capacity-title">查询预约余量</h3><p className="caption">选择北京时间时段查看已批准预约后的余量，单次最多31天。</p><div className="resource-time-grid"><label>查询开始<input type="datetime-local" value={start} onChange={event => setStart(event.target.value)} /></label><label>查询结束<input type="datetime-local" value={end} onChange={event => setEnd(event.target.value)} /></label></div><Button onClick={check} loading={capacity.isFetching}>查询余量</Button><ErrorNotice error={error ?? capacity.error} />
           {range && !capacity.isError && capacity.data && <p role="status">{displayTime(capacity.data.range_start)} 至 {displayTime(capacity.data.range_end)}：同时占用峰值 {capacity.data.peak_confirmed_quantity} {row.unit}，最少余量 {capacity.data.minimum_remaining_quantity} {row.unit}。尚未包含实物借还情况。</p>}</section>}
-        {section === 'reservations' && <section className="resource-detail-section" aria-labelledby="reservation-title"><div className="section-heading"><h3 id="reservation-title">可查看的预约</h3><Button loading={bookings.isFetching} onClick={() => { void bookings.refetch() }}>刷新预约</Button></div><p className="caption">查看自己的申请及有权审批的预约。</p><ErrorNotice error={bookings.error} />{bookings.isPending && <p role="status">正在读取预约…</p>}
+        {section === 'reservations' && <section className="resource-detail-section" aria-labelledby="reservation-title"><div className="section-heading"><h3 id="reservation-title">可查看的预约</h3><Button loading={bookings.isFetching} onClick={() => { void bookings.refetch() }}>刷新预约</Button></div><p className="caption">显示自己的预约和权限范围内可经办的预约。以下为北京时间。</p><ErrorNotice error={bookings.error} />{bookings.isPending && <p role="status">正在读取预约…</p>}
           {!bookings.isError && bookings.data && <>{bookings.data.items.length === 0 ? <p>暂无可查看的预约。</p> : <ul className="resource-bookings">{bookings.data.items.map(booking => <li key={booking.id}><strong>{reservationStatuses[booking.status]} · {booking.quantity} {row.unit}</strong><p>{displayTime(booking.starts_at)} — {displayTime(booking.ends_at)}</p>{booking.decision_note && <p>审批说明：{booking.decision_note}</p>}{booking.cancel_reason && <p>取消原因：{booking.cancel_reason}</p>}<div className="member-actions">{booking.allowed_actions.map(action => <Button key={action} onClick={() => onAction({ action, resource: row, booking })}>{actionNames[action]}</Button>)}{booking.status === 'confirmed' && row.resource_type !== 'location' && row.status === 'available' && row.custody_actions?.includes('checkout') && <Button aria-label={`登记借出 ${booking.id}`} onClick={() => { setCheckoutBooking(booking); setSection('custody') }}>登记借出</Button>}</div></li>)}</ul>}<Pager page={page} total={bookings.data.total} fetching={bookings.isFetching} onPage={setPage} /></>}
-        </section>}{section === 'custody' && row.resource_type !== 'location' && <CustodyPanel resource={row} crewId={crewId} userId={userId} checkoutBooking={checkoutBooking} onCheckoutClosed={() => setCheckoutBooking(null)} />}<details className="calendar-rules"><summary>预约与借还说明</summary><p>批准预约后才占用容量，变更时段或数量需取消后重新申请。余量不包含实物借还情况，预约到期仍需办理归还。正式排期使用中的预约须先替换安排，才能取消。资源变动请刷新后查看。</p></details>
+        </section>}
+        {section === 'custody' && <div className="resource-detail-section">
+          <CustodyPanel resource={row} crewId={crewId} userId={userId} checkoutBooking={checkoutBooking} onCheckoutClosed={() => setCheckoutBooking(null)} />
+        </div>}
+        {section !== 'overview' && <details className="calendar-rules"><summary>预约与借还说明</summary><p>预约确认后占用容量。变更时段或数量需取消后重新申请。预约到期仍需办理归还。正式排期使用中的预约须先替换安排，才能取消。</p></details>}
+          </div>
+        </div>
       </>}
     </div>
   </Modal>

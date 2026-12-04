@@ -120,7 +120,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.diane = DianeService(config, BusinessServices(
                     crews=app.state.crews, tasks=app.state.tasks, resources=app.state.resources,
                     plans=app.state.plans, availability=app.state.availability,
-                    creative=app.state.creative, changes=app.state.changes),
+                    creative=app.state.creative, changes=app.state.changes,
+                    call_sheets=app.state.call_sheets, locations=app.state.locations, scripts=app.state.scripts),
                     conversations=app.state.diane_conversations, checkpointer=checkpointer)
             yield
         finally:

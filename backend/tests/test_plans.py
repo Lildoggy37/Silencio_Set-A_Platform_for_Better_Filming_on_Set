@@ -9,6 +9,7 @@ from alembic import command
 from alembic.config import Config
 from pydantic import ValidationError
 import pytest
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
 
 from silencio_set.accounts.errors import AuthError
@@ -200,6 +201,27 @@ def test_related_read_permission_does_not_expose_unpublished_drafts(monkeypatch)
         asyncio.run(repo.read(user, plan.crew_id, version_id=version.id))
     assert caught.value.code == 'NOT_FOUND'
     session.scalars.assert_not_awaited()
+
+
+def test_scene_schedule_query_scopes_related_members_to_current_published_sessions(monkeypatch):
+    repo, session, _, actor, plan, version, user = fixture(monkeypatch)
+    related = ResourceActor(actor.member_id, frozenset({'plan.read_related'}), frozenset(), ZERO)
+    monkeypatch.setattr(module, 'resource_actor', AsyncMock(return_value=related))
+    shot = ShootingSession(id=uuid4())
+    version.publication_snapshot = {'items': [
+        {'id': str(shot.id), 'scene_label': '03 · 走廊', 'location_name': '教学楼',
+            'starts_at': at(1).isoformat(), 'ends_at': at(2).isoformat()},
+    ]}
+    session.execute.return_value = Mock(all=Mock(return_value=[(shot, plan, version)]))
+    result = asyncio.run(repo.find_scene_schedule(user, plan.crew_id, keyword='03', page=1, page_size=10))
+    statement = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = str(statement)
+    assert 'shooting_plans.current_published_version_id = shooting_sessions.plan_version_id' in sql
+    assert 'shooting_plan_versions.withdrawn_at IS NULL' in sql
+    assert 'session_members.membership_joined_at =' in sql
+    assert 'ltrim(scene_revisions.scene_number' in sql and '3' in statement.params.values()
+    assert result.items[0].version_id == version.id and result.items[0].scene_label == '03 · 走廊'
+    assert not result.has_more
 
 
 def test_prior_membership_receipt_is_not_replayed(monkeypatch):

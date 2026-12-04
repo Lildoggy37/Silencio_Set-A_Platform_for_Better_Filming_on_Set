@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { CreativePanel } from './CreativePanel'
 import { AccountError } from '../api/accounts'
-const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), reviews: vi.fn(), write: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), reviews: vi.fn(), write: vi.fn(), generate: vi.fn() }))
 const resources = vi.hoisted(() => ({ list: vi.fn(), stocks: vi.fn() }))
 vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ creative: api, resources, refresh: vi.fn() }) }))
 const row = { id: 'breakdown-1', kind: 'breakdowns', source_id: 'source-1', version_no: 1, review_status: 'draft', lock_version: 1,
@@ -19,6 +19,110 @@ function start(permissions = ['script.read', 'scene.read', 'scene.edit', 'scene.
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}><CreativePanel crewId="crew" userId="user" sourceId="source-1" permissions={permissions} kind={kind} /></QueryClientProvider>)
 }
 async function open() { fireEvent.click(await screen.findByRole('button', { name: '第 1 版 · 草稿' })); await screen.findByLabelText('场次编号') }
+test('AI generation previews suggestions before adoption and saves only after editing', async () => {
+  api.generate.mockResolvedValue({
+    source_id: 'source-1', kind: 'breakdowns',
+    items: [{ scene_number: '02', location_text: '广播室', time_of_day: 'night', source_start: 3, source_end: 4,
+      scene_id: null, characters: [], resource_needs: [], production_note: '先拍广播室全景' }],
+    run: { status: 'completed', answer: '已生成1条草稿', run_id: 'generated', tools: [],
+      usage: { elapsed_ms: 1500, model_ms: 1480, tool_ms: 20, total_tokens: 400, input_tokens: 300, output_tokens: 100 } },
+  })
+  start(); await open()
+  fireEvent.click(screen.getByRole('button', { name: 'AI 拆解剧本' }))
+  fireEvent.click(screen.getByRole('button', { name: '生成草稿' }))
+  await screen.findByText('已生成1条草稿')
+  expect(api.write).not.toHaveBeenCalled()
+  expect((screen.getByLabelText('剧情地点') as HTMLInputElement).value).toBe('医院走廊')
+  fireEvent.click(screen.getByRole('button', { name: '采纳到编辑区' }))
+  expect((screen.getByLabelText('剧情地点') as HTMLInputElement).value).toBe('广播室')
+  expect(api.write).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('剧情地点'), { target: { value: '教学楼广播室' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  await waitFor(() => expect(api.write).toHaveBeenCalledTimes(1))
+  expect(api.write.mock.calls[0][4]).toMatchObject({
+    expected_lock_version: 1, scenes: [{ scene_number: '02', location_text: '教学楼广播室', source_start: 3, source_end: 4 }],
+  })
+})
+
+test.each(['empty', 'confirmed'])('AI generation creates a populated new draft from an %s workspace in one save', async state => {
+  const generated = { scene_number: '02', location_text: '广播室', time_of_day: 'night', source_start: 3, source_end: 4,
+    scene_id: null, characters: [], resource_needs: [], production_note: '保留广播室自然光' }
+  api.list.mockResolvedValue({ items: state === 'empty' ? [] : [row], total: state === 'empty' ? 0 : 1, page: 1, page_size: 20 })
+  api.get.mockResolvedValue({ ...row, review_status: 'confirmed' })
+  api.generate.mockResolvedValue({ kind: 'breakdowns', source_id: 'source-1', items: [generated],
+    run: { status: 'completed', answer: '已生成1条草稿', tools: [], run_id: 'generation',
+      usage: { elapsed_ms: 100, model_ms: 90, tool_ms: 10, total_tokens: 100, input_tokens: 70, output_tokens: 30 } } })
+  start()
+  if (state === 'confirmed') fireEvent.click(await screen.findByRole('button', { name: '第 1 版 · 草稿' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'AI 拆解剧本' }))
+  fireEvent.click(screen.getByRole('button', { name: '生成草稿' }))
+  fireEvent.click(await screen.findByRole('button', { name: '采纳到编辑区' }))
+  expect(screen.getByText('新草稿 · 尚未保存')).toBeTruthy()
+  expect(api.write).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('剧情地点'), { target: { value: '旧教学楼广播室' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  await waitFor(() => expect(api.write).toHaveBeenCalledTimes(1))
+  expect(api.write.mock.calls[0].slice(0, 4)).toEqual(['crew', 'breakdowns', 'create_with_content', null])
+  expect(api.write.mock.calls[0][4]).toMatchObject({
+    source_id: 'source-1', scenes: [{ scene_number: '02', location_text: '旧教学楼广播室' }],
+  })
+})
+
+test('AI generation shows registered shooting constraints before adopting a storyboard', async () => {
+  api.list.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 })
+  api.generate.mockResolvedValue({ kind: 'storyboards', source_id: 'source-1',
+    items: [{ shot_number: '01', shot_size: '全景', visual_content: '用自然光拍摄走廊', camera_movement: '固定机位', duration_seconds: 4 }],
+    basis: { scene_number: '03', characters: ['林雨'], resource_needs: [],
+      resource_conditions_status: 'included', missing_resource_count: 0, conditions_changed: false,
+      resource_conditions: [{ name: '教学楼走廊', type: 'location', status: 'available', registered_quantity: 1,
+        unit: '处', description: '白天开放', shooting_constraints: '禁止使用烟雾机' }] },
+    run: { status: 'completed', answer: '已生成1条草稿', tools: [], run_id: 'generation',
+      usage: { elapsed_ms: 100, model_ms: 90, tool_ms: 10, total_tokens: 100, input_tokens: 70, output_tokens: 30 } },
+  })
+  start(['script.read', 'storyboard.read', 'storyboard.edit'], 'storyboards')
+  fireEvent.click(await screen.findByRole('button', { name: 'AI 生成分镜' }))
+  fireEvent.click(screen.getByRole('button', { name: '生成草稿' }))
+  fireEvent.click(await screen.findByText('查看本次参考条件'))
+  expect(screen.getByText('人物：林雨')).toBeTruthy()
+  expect(screen.getByText('场地限制：禁止使用烟雾机')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '采纳到编辑区' }))
+  expect((screen.getByLabelText('画面内容') as HTMLTextAreaElement).value).toBe('用自然光拍摄走廊')
+  expect(api.write).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  await waitFor(() => expect(api.write).toHaveBeenCalledTimes(1))
+  expect(api.write.mock.calls[0][4]).toMatchObject({
+    source_id: 'source-1', shots: [{ shot_number: '01', visual_content: '用自然光拍摄走廊' }],
+  })
+})
+
+test('AI generation appends a later batch while preserving existing scenes and allocating unique numbers', async () => {
+  api.generate.mockResolvedValue({
+    kind: 'breakdowns', source_id: 'source-1',
+    items: [{ scene_number: '01', location_text: '广播室', time_of_day: 'night', source_start: 3, source_end: 3,
+      characters: [], resource_needs: [] }],
+    basis: { unreferenced_paragraphs: [4] },
+    run: { status: 'completed', answer: '已生成1条草稿', tools: [], run_id: 'generation',
+      usage: { elapsed_ms: 100, model_ms: 90, tool_ms: 10, total_tokens: 100, input_tokens: 70, output_tokens: 30 } },
+  })
+  start(); await open()
+  fireEvent.click(screen.getByRole('button', { name: 'AI 拆解剧本' }))
+  fireEvent.click(screen.getByRole('button', { name: '从第 3 段继续' }))
+  fireEvent.click(screen.getByRole('button', { name: '生成草稿' }))
+  await screen.findByText(/本批未引用的原文段落：4/)
+  expect(api.generate).toHaveBeenCalledWith('crew', 'breakdowns', {
+    source_id: 'source-1', requirements: '', source_start: 3, source_end: 52,
+  })
+  fireEvent.click(screen.getByRole('button', { name: '追加到现有内容' }))
+  const numbers = screen.getAllByLabelText('场次编号') as HTMLInputElement[]
+  expect(numbers.map(input => input.value)).toEqual(['01', '2'])
+  expect(api.write).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  await waitFor(() => expect(api.write).toHaveBeenCalledTimes(1))
+  expect(api.write.mock.calls[0][4].scenes).toMatchObject([
+    { scene_id: 'scene-1', scene_number: '01', location_text: '医院走廊' },
+    { scene_id: null, scene_number: '2', location_text: '广播室' },
+  ])
+})
 test('scene editing preserves stable scene identity and source paragraphs in the saved payload', async () => {
   start(); await open()
   fireEvent.change(screen.getByLabelText('剧情地点'), { target: { value: '教学楼走廊' } })

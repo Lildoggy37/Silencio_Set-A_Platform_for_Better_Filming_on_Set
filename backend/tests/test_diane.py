@@ -167,7 +167,7 @@ def test_http_rejects_nonmembers_before_model_call(crew_client):
     repository.get.side_effect = AuthError(404, 'NOT_FOUND', '剧组不存在或无权访问')
     business = services()
     business = BusinessServices(client.app.state.crews, business.tasks, business.resources, business.plans,
-        business.availability, business.creative, business.changes)
+        business.availability, business.creative, business.changes, business.call_sheets, business.locations, business.scripts)
     model = ScriptedModel(message('不应调用'))
     async def scenario(): return DianeService(Settings(_env_file=None), business, model)
     client.app.state.diane = client.portal.call(scenario)

@@ -27,17 +27,24 @@ export function PlanBoard({ crewId, userId, permissions, initialTarget }: { crew
   const { plans } = useAuth()
   const cache = useQueryClient()
   const [page, setPage] = useState(1), [versionPage, setVersionPage] = useState(1)
-  const [planId, setPlanId] = useState<string | null>(initialTarget?.planId ?? null), [versionId, setVersionId] = useState<string | null>(initialTarget?.versionId ?? null)
+  const [chosenPlanId, setPlanId] = useState<string | null>(initialTarget?.planId ?? null)
+  const [versionId, setVersionId] = useState<string | null>(initialTarget?.versionId ?? null)
   const [creating, setCreating] = useState(false), [name, setName] = useState('')
   const [command, setCommand] = useState<PlanCommand | null>(null)
   const [dirty, setDirty] = useState(false)
   const [casting, setCasting] = useState(false)
+  const versionSection = useRef<HTMLElement>(null)
   const canEdit = permissions.includes('plan.edit')
+  const detail = useQuery({ queryKey: ['crews', userId, crewId, 'plan-version', versionId], queryFn: ({ signal }) => plans.get(crewId, versionId!, signal), enabled: !!versionId, retry: false })
+  const shownVersion = detail.isError ? undefined : detail.data
+  const planId = chosenPlanId ?? shownVersion?.plan_id ?? null
   const list = useQuery({ queryKey: ['crews', userId, crewId, 'plans', page], queryFn: ({ signal }) => plans.list(crewId, page, signal), retry: false })
   const selectedPlan = useQuery({ queryKey: ['crews', userId, crewId, 'plan', planId], queryFn: ({ signal }) => plans.plan(crewId, planId!, signal), enabled: !!planId, retry: false })
   const versions = useQuery({ queryKey: ['crews', userId, crewId, 'plan-versions', planId, versionPage], queryFn: ({ signal }) => plans.versions(crewId, planId!, versionPage, signal), enabled: !!planId, retry: false })
-  const detail = useQuery({ queryKey: ['crews', userId, crewId, 'plan-version', versionId], queryFn: () => plans.get(crewId, versionId!), enabled: !!versionId, retry: false })
   useBusinessSession(list.error ?? selectedPlan.error ?? versions.error ?? detail.error)
+  const openingTarget = !!shownVersion && shownVersion.id === initialTarget?.versionId
+  useEffect(() => { if (openingTarget) versionSection.current?.focus() }, [openingTarget])
+  const currentPublished = !!shownVersion && selectedPlan.isSuccess && selectedPlan.data.current_published_version_id === shownVersion.id
   function prepareVersion(copy?: string) { setCommand({ action: 'version', target: planId, body: { copy_from: copy ?? null }, key: crypto.randomUUID() }) }
   function saved(result: Plan | PlanVersion) {
     setCommand(null); setCreating(false); setName('')
@@ -53,13 +60,28 @@ export function PlanBoard({ crewId, userId, permissions, initialTarget }: { crew
     {!list.isError && list.data && <><div className="plan-selector" aria-label="拍摄计划列表">{list.data.items.map((plan, index) => <button type="button" aria-label={plan.name} aria-pressed={planId === plan.id} disabled={dirty} key={plan.id} onClick={() => { setPlanId(plan.id); setVersionId(null); setVersionPage(1) }}><span className="plan-index" aria-hidden="true">{String((page - 1) * 20 + index + 1).padStart(2, '0')}</span><span className="plan-card-copy"><strong>{plan.name}</strong><small>{plan.current_published_version_id ? '已有正式排期' : '尚未发布正式排期'}</small></span><span aria-hidden="true">↗</span></button>)}</div>{list.data.total === 0 && <p>尚无拍摄计划。</p>}<div className="list-pagination"><Button disabled={page === 1 || dirty} onClick={() => setPage(page - 1)}>上一页计划</Button><span>共 {list.data.total} 份</span><Button disabled={page * 20 >= list.data.total || dirty} onClick={() => setPage(page + 1)}>下一页计划</Button></div></>}
     {planId && <><div className="plan-version-heading"><h4>选择计划版本</h4><div className="plan-toolbar">{canEdit && <Button disabled={dirty} onClick={() => prepareVersion()}>新建空白草稿</Button>}{canEdit && versionId && <Button disabled={dirty} onClick={() => prepareVersion(versionId)}>复制为新计划草稿</Button>}</div></div>
       {versions.isPending && <p role="status">正在读取计划版本…</p>}
-      {!versions.isError && versions.data && <><div className="version-selector" aria-label="计划版本列表">{versions.data.items.map(version => <button type="button" className="version-option" key={version.id} aria-label={`计划第 ${version.version_no} 版 · ${version.withdrawn_at ? '已撤回' : version.status === 'published' ? '已发布' : '草稿'}`} aria-pressed={versionId === version.id} disabled={dirty} onClick={() => setVersionId(version.id)}><span className="version-number">{String(version.version_no).padStart(2, '0')}</span><span className="version-copy"><strong>第 {version.version_no} 版</strong><small>{version.withdrawn_at ? '已撤回' : version.status === 'published' ? '已发布' : '草稿'}</small></span></button>)}</div><div className="list-pagination"><Button disabled={versionPage === 1 || dirty} onClick={() => setVersionPage(versionPage - 1)}>上一页计划版本</Button><span>共 {versions.data.total} 版</span><Button disabled={versionPage * 20 >= versions.data.total || dirty} onClick={() => setVersionPage(versionPage + 1)}>下一页计划版本</Button></div></>}
+      {!versions.isError && versions.data && <><div className="version-selector" aria-label="计划版本列表">{versions.data.items.map(version => <button type="button" className="version-option" key={version.id} aria-label={`计划第 ${version.version_no} 版 · ${version.withdrawn_at ? '已撤回' : version.status === 'published' ? '已发布' : '草稿'}`} aria-pressed={versionId === version.id} disabled={dirty} onClick={() => { setPlanId(planId); setVersionId(version.id) }}><span className="version-number">{String(version.version_no).padStart(2, '0')}</span><span className="version-copy"><strong>第 {version.version_no} 版</strong><small>{version.withdrawn_at ? '已撤回' : version.status === 'published' ? '已发布' : '草稿'}</small></span></button>)}</div><div className="list-pagination"><Button disabled={versionPage === 1 || dirty} onClick={() => setVersionPage(versionPage - 1)}>上一页计划版本</Button><span>共 {versions.data.total} 版</span><Button disabled={versionPage * 20 >= versions.data.total || dirty} onClick={() => setVersionPage(versionPage + 1)}>下一页计划版本</Button></div></>}
     </>}
     {detail.isPending && versionId && <p role="status">正在读取场次安排…</p>}
-    {!detail.isError && detail.data && <VersionEditor key={`editor-${detail.data.id}`} crewId={crewId} userId={userId} version={detail.data} canEdit={canEdit} canPublish={permissions.includes('plan.publish')} canCheck={canEdit && permissions.includes('availability.read_all') && permissions.includes('resource.read')} onDirty={setDirty} onSaved={saved} />}
-    {!detail.isError && detail.data?.withdrawn_at && <p role="alert">本排期已撤回：{detail.data.withdrawal_reason}。原版本仅供历史核对。</p>}
-    {!detail.isError && detail.data?.status === 'published' && <div className="member-actions plan-publication-actions"><PublicationReceipts key={detail.data.id} crewId={crewId} userId={userId} kind="plan" versionId={detail.data.id} permissions={permissions} />{canEdit && permissions.includes('plan.publish') && !detail.data.withdrawn_at && !selectedPlan.isError && selectedPlan.data?.current_published_version_id === detail.data.id && <PlanWithdrawal key={detail.data.id} crewId={crewId} userId={userId} version={detail.data} />}</div>}
-    {!detail.isError && detail.data?.status === 'published' && permissions.some(code => ['call_sheet.read_related', 'call_sheet.edit', 'call_sheet.review', 'call_sheet.publish'].includes(code)) && <CallSheetBoard key={`call-sheet-${detail.data.id}`} crewId={crewId} userId={userId} source={detail.data} sourceIsCurrent={!selectedPlan.isError && selectedPlan.data?.current_published_version_id === detail.data.id} initialTarget={detail.data.id === initialTarget?.versionId ? initialTarget : undefined} permissions={permissions} />}
+    {shownVersion && <section ref={versionSection} className="plan-version-detail" aria-label="排期版本详情" tabIndex={-1}>
+      {shownVersion.status === 'published' && <div className="plan-version-context">
+        {selectedPlan.data && !selectedPlan.isError && <strong>{selectedPlan.data.name}</strong>}
+        <span className="detail-status">{shownVersion.withdrawn_at ? '已撤回' : selectedPlan.isSuccess
+          ? (currentPublished ? '当前正式排期' : '历史发布版本') : '当前版本状态待核对'}</span>
+      </div>}
+      {shownVersion.withdrawn_at && <p role="alert">本排期已撤回：{shownVersion.withdrawal_reason}。原版本仅供历史核对。</p>}
+      <VersionEditor key={`editor-${shownVersion.id}`} crewId={crewId} userId={userId} version={shownVersion} canEdit={canEdit}
+        canPublish={permissions.includes('plan.publish')} canCheck={canEdit && permissions.includes('availability.read_all') && permissions.includes('resource.read')}
+        onDirty={setDirty} onSaved={saved} />
+      {shownVersion.status === 'published' && <div className="member-actions plan-publication-actions">
+        <PublicationReceipts key={`receipts-${shownVersion.id}`} crewId={crewId} userId={userId} kind="plan" versionId={shownVersion.id} permissions={permissions} />
+        {canEdit && permissions.includes('plan.publish') && !shownVersion.withdrawn_at && currentPublished &&
+          <PlanWithdrawal key={`withdrawal-${shownVersion.id}`} crewId={crewId} userId={userId} version={shownVersion} />}
+      </div>}
+      {shownVersion.status === 'published' && permissions.some(code => ['call_sheet.read_related', 'call_sheet.edit', 'call_sheet.review', 'call_sheet.publish'].includes(code)) &&
+        <CallSheetBoard key={`call-sheet-${shownVersion.id}`} crewId={crewId} userId={userId} source={shownVersion}
+          sourceIsCurrent={currentPublished} initialTarget={openingTarget ? initialTarget : undefined} permissions={permissions} />}
+    </section>}
     <Modal title="创建拍摄计划" open={creating} footer={null} onCancel={() => setCreating(false)}><form className="role-editor" onSubmit={event => { event.preventDefault(); setCommand({ action: 'create', target: null, body: { name: name.trim() }, key: crypto.randomUUID() }); setCreating(false) }}><label>计划名称<Input required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label><Button htmlType="submit">核对计划名称</Button></form></Modal>
     {command && <PlanAction crewId={crewId} command={command} onClose={() => setCommand(null)} onSaved={saved} />}
   </div>

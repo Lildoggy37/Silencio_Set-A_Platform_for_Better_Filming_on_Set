@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { DianeLauncher } from './DianeLauncher'
+import { AccountError } from '../api/accounts'
 
 const api = vi.hoisted(() => ({ status: vi.fn(), query: vi.fn(), conversations:vi.fn(), history:vi.fn(),
   createConversation:vi.fn(), converse:vi.fn(), preferences:vi.fn(), savePreferences:vi.fn(),enqueue:vi.fn(),watchTurn:vi.fn() }))
@@ -125,6 +126,9 @@ test('failed runs without a model result show a failure and diagnostic identifie
   expect(screen.getByText('查询标识：failed-run-1')).toBeTruthy()
   expect(screen.queryByText('上次执行未完成，可以重新提问。')).toBeNull()
   expect(api.enqueue).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '编辑后重新提问' }))
+  expect((screen.getByLabelText('想了解什么？') as HTMLTextAreaElement).value).toBe('团队人数')
+  expect(api.converse).not.toHaveBeenCalled()
 })
 
 test('crew directory evidence can navigate to the member page',async()=>{
@@ -139,4 +143,96 @@ test('crew directory evidence can navigate to the member page',async()=>{
   fireEvent.click(screen.getByText('查看依据 ↗'))
   fireEvent.click(screen.getByRole('button',{name:'当前剧组成员 ↗'}))
   expect(navigate).toHaveBeenCalledWith(members)
+})
+
+test('background completion preserves the reading position until the user asks for the latest message', async () => {
+  api.status.mockResolvedValue({ enabled: true, mode: 'read_only', execution_mode: 'background', timeout_seconds: 60 })
+  api.conversations.mockResolvedValue([{ id: 'saved-1', title: '筹备检查' }])
+  const running = { id: 'queued-1', ordinal: 1, question: '检查筹备', status: 'running', phase: 'tools', progress_version: 2, result: null }
+  api.history.mockResolvedValue({ conversation: { id: 'saved-1', title: '筹备检查' }, turns: [running], has_earlier: false })
+  start()
+  fireEvent.click(await screen.findByRole('button', { name: 'Diane' }))
+  await waitFor(() => expect(api.watchTurn).toHaveBeenCalledTimes(1))
+  const feed = screen.getByRole('log', { name: '当前对话' })
+  Object.defineProperties(feed, {
+    scrollHeight: { configurable: true, value: 1000 },
+    clientHeight: { configurable: true, value: 200 },
+  })
+  feed.scrollTop = 100
+  fireEvent.scroll(feed)
+  act(() => api.watchTurn.mock.calls[0][3]({ ...running, status: 'completed', progress_version: 3, result }))
+  expect(feed.scrollTop).toBe(100)
+  fireEvent.click(screen.getByRole('button', { name: '查看最新消息 ↓' }))
+  expect(feed.scrollTop).toBe(1000)
+})
+
+test('prepending earlier messages preserves the visible history position', async () => {
+  api.conversations.mockResolvedValue([{ id: 'saved-1', title: '筹备检查' }])
+  const current = { id: 'current', ordinal: 2, question: '当前问题', status: 'completed', result }
+  api.history.mockResolvedValueOnce({ conversation: { id: 'saved-1', title: '筹备检查' }, turns: [current], has_earlier: true })
+  start()
+  fireEvent.click(await screen.findByRole('button', { name: 'Diane' }))
+  await screen.findByText('当前问题')
+  const feed = screen.getByRole('log', { name: '当前对话' })
+  Object.defineProperties(feed, {
+    scrollHeight: { configurable: true, get: () => feed.querySelectorAll('.diane-exchange').length * 400 },
+    clientHeight: { configurable: true, value: 200 },
+  })
+  feed.scrollTop = 20
+  fireEvent.scroll(feed)
+  api.history.mockResolvedValueOnce({ turns: [{ ...current, id: 'earlier', ordinal: 1, question: '更早问题' }], has_earlier: false })
+  fireEvent.click(screen.getByRole('button', { name: '加载更早消息 ↑' }))
+  await screen.findByText('更早问题')
+  expect(feed.scrollTop).toBe(420)
+  expect(api.history).toHaveBeenLastCalledWith('crew-1', 'saved-1', undefined, 2)
+})
+
+test.each(['synchronous', 'background'])('%s retries preserve the original query ID through connection loss and rate limiting', async mode => {
+  api.status.mockResolvedValue({ enabled: true, mode: 'read_only', execution_mode: mode, timeout_seconds: 60 })
+  const send = mode === 'background' ? api.enqueue : api.converse
+  send.mockRejectedValueOnce(new AccountError('NETWORK_UNCONFIRMED'))
+    .mockRejectedValueOnce(new AccountError('DIANE_BUSY', 429))
+    .mockImplementation(async (_crew, _conversation, body) => ({
+      id: body.turn_id, ordinal: 1, question: body.question, status: 'completed', result,
+    }))
+  start()
+  fireEvent.click(await screen.findByRole('button', { name: 'Diane' }))
+  await waitFor(() => expect((screen.getByLabelText('想了解什么？') as HTMLTextAreaElement).disabled).toBe(false))
+  fireEvent.change(screen.getByLabelText('想了解什么？'), { target: { value: '团队人数' } })
+  fireEvent.click(screen.getByRole('button', { name: '查询剧组资料' }))
+  const retry = await screen.findByRole('button', { name: '重试原请求' })
+  await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false))
+  expect((screen.getByLabelText('想了解什么？') as HTMLTextAreaElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '新对话 ＋' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(retry)
+  await screen.findByText('Diane 正在处理其他查询，请稍后再试。')
+  await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(retry)
+  await screen.findByText('还有一项任务待完成。')
+  expect(send).toHaveBeenCalledTimes(3)
+  expect(send.mock.calls[1]).toEqual(send.mock.calls[0])
+  expect(send.mock.calls[2]).toEqual(send.mock.calls[0])
+  expect(api.createConversation).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('button', { name: '重试原请求' })).toBeNull()
+  expect((screen.getByLabelText('想了解什么？') as HTMLTextAreaElement).disabled).toBe(false)
+})
+
+test('refreshing an accepted query after connection loss restores the result without a second submission', async () => {
+  api.converse.mockRejectedValueOnce(new AccountError('NETWORK_UNCONFIRMED'))
+  start()
+  fireEvent.click(await screen.findByRole('button', { name: 'Diane' }))
+  await waitFor(() => expect((screen.getByLabelText('想了解什么？') as HTMLTextAreaElement).disabled).toBe(false))
+  fireEvent.change(screen.getByLabelText('想了解什么？'), { target: { value: '检查筹备' } })
+  fireEvent.click(screen.getByRole('button', { name: '查询剧组资料' }))
+  await screen.findByRole('button', { name: '重试原请求' })
+  const body = api.converse.mock.calls[0][2]
+  api.history.mockResolvedValue({ conversation: { id: 'conversation-1', title: '筹备检查' }, has_earlier: false,
+    turns: [{ id: body.turn_id, ordinal: 1, question: body.question, status: 'completed', result }] })
+  const refresh = screen.getByRole('button', { name: '刷新对话核对' })
+  await waitFor(() => expect((refresh as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(refresh)
+  await screen.findByText('还有一项任务待完成。')
+  await waitFor(() => expect(screen.queryByRole('button', { name: '重试原请求' })).toBeNull())
+  expect(api.converse).toHaveBeenCalledTimes(1)
+  expect((screen.getByLabelText('想了解什么？') as HTMLTextAreaElement).value).toBe('')
 })

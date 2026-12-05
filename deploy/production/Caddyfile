@@ -1,4 +1,14 @@
+{
+    default_sni {$PUBLIC_HOST}
+}
+
 {$PUBLIC_HOST} {
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            profile shortlived
+        }
+    }
     encode zstd gzip
     handle /api/* {
         reverse_proxy api:8000 {

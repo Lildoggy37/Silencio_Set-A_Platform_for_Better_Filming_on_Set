@@ -6,6 +6,8 @@
 
 项目名称致敬大卫·林奇《穆赫兰道》中的 Club Silencio。“寂静”也寓意减少分工不清、信息分散和安排反复带来的沟通噪声，让片场更专注于拍摄和创作。
 
+**在线试用：[Silencio Set](https://47.239.60.252/)**。云端使用虚构剧组数据，试用账号随课程交付材料单独提供；当前真实SMTP未配置，使用预置账号登录。部署与实际验证范围见[云端部署记录](docs/report/03_云端部署与验收记录.md)。
+
 [GitHub](https://github.com/Lildoggy37/Silencio_Set-A_Platform_for_Better_Filming_on_Set) · [Gitee](https://gitee.com/lildoggy37/silencio_-set-a_-platform_for_-better_-filming_on_-set) · [项目介绍](docs/development/project-introduction.md) · [技术分析](docs/development/technical-analysis.md)
 
 ## 为什么做这个项目
@@ -137,7 +139,7 @@ npm.cmd --prefix frontend run dev
 
 最新Edge浏览器检查走通登录、昵称补全、剧组创建与岗位分配、剧本录入确认、AI拆解预览采纳、保存确认及刷新后重新打开；Diane后台查询正确返回该测试剧组的1名成员，页面未出现未捕获的脚本错误。检查使用虚构资料和真实模型，不覆盖所有浏览器与业务分支。
 
-尚未完成真实剧组的完整产品试用、公开部署及高并发／长期稳定性验收。一次提示注入样例的正常回应不能代表全面安全评测通过。当前未实现扫描 PDF OCR、Agentic RAG／GraphRAG、自动最优排期、Agent 中断自动恢复、运行取消或逐 token 正文输出。
+已完成云端公开部署及五项最小公网验收；尚未完成真实剧组的完整产品试用及高并发／长期稳定性验收。一次提示注入样例的正常回应不能代表全面安全评测通过。当前未实现扫描 PDF OCR、Agentic RAG／GraphRAG、自动最优排期、Agent 中断自动恢复、运行取消或逐 token 正文输出。
 
 日常仅运行受影响模块的检查；前端生产构建命令为 `npm.cmd --prefix frontend run build`。历史验证范围见[数据库与缓存](docs/development/postgres-integration.md)、[浏览器](docs/development/browser-integration.md)和[消息与邮件](docs/development/mail-integration.md)。
 

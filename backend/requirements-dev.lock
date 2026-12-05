@@ -500,7 +500,7 @@ python-multipart==0.0.33
     #   fastmcp-slim
     #   mcp
     #   silencio-set (pyproject.toml)
-pywin32==312
+pywin32==312 ; sys_platform == "win32"
     # via
     #   -c requirements.lock
     #   mcp

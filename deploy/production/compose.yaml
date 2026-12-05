@@ -89,6 +89,15 @@ services:
     env_file: .env
     volumes: ["./bootstrap_account.py:/bootstrap_account.py:ro"]
     command: ["python", "/bootstrap_account.py"]
+  demo-seed:
+    <<: *backend
+    profiles: ["demo"]
+    restart: "no"
+    env_file: .env
+    volumes:
+      - private-files:/app/storage
+      - ./seed_demo.py:/seed_demo.py:ro
+    command: ["python", "/seed_demo.py"]
   agent-dispatcher:
     <<: *backend
     command: ["python", "-m", "silencio_set.diane.dispatcher"]

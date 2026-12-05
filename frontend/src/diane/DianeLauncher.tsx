@@ -20,7 +20,7 @@ type PendingQuery = {
   timeoutSeconds: number
 }
 
-export function DianeLauncher({ crewId, userId, crewName, projectName, onSource, canManage = false, selfMemberId }: { canManage?: boolean; selfMemberId?: string; projectName?: string; crewId: string; userId: string; crewName: string; onSource: (source: DianeSource) => void }) {
+export function DianeLauncher({ crewId, userId, crewName, projectName, onSource, canManage = false, canCreate = false, selfMemberId }: { canCreate?: boolean; canManage?: boolean; selfMemberId?: string; projectName?: string; crewId: string; userId: string; crewName: string; onSource: (source: DianeSource) => void }) {
   const { diane } = useAuth()
   const queryClient=useQueryClient()
   const status = useQuery({ queryKey: ['crews', userId, crewId, 'diane-status'], queryFn: ({ signal }) => diane.status(crewId, signal), retry: false, staleTime: 60_000 })
@@ -210,7 +210,7 @@ export function DianeLauncher({ crewId, userId, crewName, projectName, onSource,
         </div>
       </div>}
       {unread && <button className="diane-jump-latest" type="button" onClick={jumpToLatest}>查看最新消息 ↓</button>}
-      <footer className="diane-composer"><div className="diane-chat-tools">{canManage&&selfMemberId&&<button type="button" onClick={()=>{setProposalVisited(true);setProposalOpen(true)}}>拟定任务 ↗</button>}<details><summary>资料使用说明</summary><p>提问、近期对话、已保存偏好及查询资料将发送至阿里云百炼{status.data.model?` ${status.data.model}`:''}。对话仅本人在当前剧组可见，刷新后可恢复；业务事实每轮重新查询。</p></details></div>
+      <footer className="diane-composer"><div className="diane-chat-tools">{canCreate && <button type="button" onClick={() => { close(); onSource({ kind: 'scripts', label: 'Diane · 剧本与分镜', record_id: null }) }}>剧本与分镜 ↗</button>}{canManage&&selfMemberId&&<button type="button" onClick={()=>{setProposalVisited(true);setProposalOpen(true)}}>拟定任务 ↗</button>}<details><summary>资料使用说明</summary><p>提问、近期对话、已保存偏好及查询资料将发送至阿里云百炼{status.data.model?` ${status.data.model}`:''}。对话仅本人在当前剧组可见，刷新后可恢复；业务事实每轮重新查询。</p></details></div>
         <form onSubmit={event=>{event.preventDefault();void submit()}}><label htmlFor="diane-question" className="sr-only">想了解什么？</label><textarea id="diane-question" ref={input} required maxLength={4000} rows={2} value={question} disabled={pending||waiting||loadingHistory||!!recovery} onChange={event=>setQuestion(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();void submit()}}} placeholder="问 Diane…"/><button type="submit" aria-label="查询剧组资料" disabled={!question.trim()||pending||waiting||loadingHistory||!!recovery}>→</button></form>
         {!turns.length&&<p className="diane-send-notice">发送后将由百炼处理提问及查询到的资料。</p>}
       </footer>

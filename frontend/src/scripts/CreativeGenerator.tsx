@@ -18,7 +18,7 @@ export function CreativeGenerator({ crewId, sourceId, kind, onClose, onApply, ex
   const [error, setError] = useState<unknown>(null)
   const [result, setResult] = useState<CreativeGeneration | null>(null)
   useBusinessSession(error)
-  const title = kind === 'breakdowns' ? 'AI 场戏拆解' : 'AI 文字分镜'
+  const title = kind === 'breakdowns' ? '场戏拆解' : '文字分镜'
   async function generate() {
     setPending(true); setError(null); setResult(null)
     try {
@@ -28,10 +28,10 @@ export function CreativeGenerator({ crewId, sourceId, kind, onClose, onApply, ex
     } catch (failure) { setError(failure) }
     finally { setPending(false) }
   }
-  return <Modal title={title} open width={900} footer={null} onCancel={onClose}
+  return <Modal className="diane-creative-dialog" title={<span className="diane-creative-title"><span aria-hidden="true">✦</span><strong>Diane</strong><span>AI 创作助手 / {title}</span></span>} open width={900} footer={null} onCancel={onClose}
     closable={!pending} keyboard={!pending} mask={{ closable: !pending }}>
     <form className="role-editor" onSubmit={event => { event.preventDefault(); void generate() }}>
-      <p>生成结果先供预览，采纳后可在编辑区修改，再保存和确认。</p>
+      <div className="diane-creative-intro"><p className="schedule-eyebrow">CREATE WITH DIANE</p><h3>{kind === 'breakdowns' ? '把剧本变成拍摄准备。' : '一起构思这场戏。'}</h3><p>告诉 Diane 你的要求，生成后预览、采纳与编辑。保存后才会成为剧组资料。</p></div>
       <fieldset className="creative-generation-fields" disabled={pending}>
         {kind === 'breakdowns' && <div className="resource-time-grid">
           <label>原文起始段落<Input type="number" required min={1} max={100000} value={start}
@@ -46,7 +46,7 @@ export function CreativeGenerator({ crewId, sourceId, kind, onClose, onApply, ex
           placeholder={kind === 'breakdowns' ? '例如：按实际拍摄地点拆分，标出人物和关键道具。' : '例如：学生短片，单机拍摄，优先自然光，避免复杂运镜。'}
           onChange={event => setRequirements(event.target.value)} /></label>
       </fieldset>
-      <Button htmlType="submit" loading={pending}>{result ? '重新生成' : '生成草稿'}</Button>
+      <Button className="diane-generate-button" htmlType="submit" loading={pending}><span aria-hidden="true">✦</span> {result ? '请 Diane 重新生成' : '请 Diane 生成草稿'}</Button>
       {pending && <p role="status">Diane 正在阅读原文并生成草稿…</p>}
       <ErrorNotice error={error} />
     </form>

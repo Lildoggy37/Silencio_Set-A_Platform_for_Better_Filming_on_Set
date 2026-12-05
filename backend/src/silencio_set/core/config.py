@@ -31,7 +31,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    app_env: Literal["development", "test"] = "development"
+    app_env: Literal["development", "test", "production"] = "development"
     app_timezone: Literal["Asia/Shanghai"] = "Asia/Shanghai"
     database_url: SecretStr | None = None
     redis_url: SecretStr | None = None

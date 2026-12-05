@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="620" viewBox="0 0 1240 620" role="img" aria-labelledby="title desc">
+<title id="title">Silencio Set 开发阶段回溯甘特图</title>
+<desc id="desc">条带为依据提交里程碑整理的阶段覆盖窗口，不代表逐日工时。P6正在进行。</desc>
+<rect width="1240" height="620" fill="#faf9f5"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" fill="#181818">
+<text x="30" y="46" font-size="26">Silencio Set 开发阶段回溯甘特图</text>
+<text x="30" y="80" font-size="14">阶段窗口依据 Git 里程碑回推；精确提交日期可核实，条带不是连续工时。</text>
+<line x1="285.0" y1="145" x2="285.0" y2="530" stroke="#ddd"/>
+<text x="285.0" y="130" font-size="13" text-anchor="middle">10-20</text>
+<line x1="438.2" y1="145" x2="438.2" y2="530" stroke="#ddd"/>
+<text x="438.2" y="130" font-size="13" text-anchor="middle">10-28</text>
+<line x1="610.5" y1="145" x2="610.5" y2="530" stroke="#ddd"/>
+<text x="610.5" y="130" font-size="13" text-anchor="middle">11-06</text>
+<line x1="763.7" y1="145" x2="763.7" y2="530" stroke="#ddd"/>
+<text x="763.7" y="130" font-size="13" text-anchor="middle">11-14</text>
+<line x1="916.9" y1="145" x2="916.9" y2="530" stroke="#ddd"/>
+<text x="916.9" y="130" font-size="13" text-anchor="middle">11-22</text>
+<line x1="1070.1" y1="145" x2="1070.1" y2="530" stroke="#ddd"/>
+<text x="1070.1" y="130" font-size="13" text-anchor="middle">11-30</text>
+<line x1="1165.9" y1="145" x2="1165.9" y2="530" stroke="#ddd"/>
+<text x="1165.9" y="130" font-size="13" text-anchor="middle">12-05</text>
+<text x="30" y="187" font-size="17">P1 需求与设计</text>
+<rect x="285.0" y="165" width="57.4" height="30" fill="#252525"/>
+<text x="30" y="246" font-size="17">P2 基础协作业务</text>
+<rect x="342.4" y="224" width="114.9" height="30" fill="#252525"/>
+<text x="30" y="305" font-size="17">P3 拍摄筹备业务</text>
+<rect x="457.3" y="283" width="172.3" height="30" fill="#252525"/>
+<text x="30" y="364" font-size="17">P4 Diane接入及修复</text>
+<rect x="457.3" y="342" width="172.3" height="30" fill="#252525"/>
+<text x="30" y="423" font-size="17">P5 创作与功能补全</text>
+<rect x="629.7" y="401" width="536.2" height="30" fill="#252525"/>
+<text x="30" y="482" font-size="17">P6 反馈与交付材料</text>
+<rect x="1165.9" y="460" width="19.1" height="30" fill="#f12d21"/>
+<text x="30" y="566" font-size="14">已提交完成节点：10-20 初始化；10-22 设计；10-28 基础业务；11-06 筹备与Diane；12-04 创作生成。</text>
+<text x="30" y="596" font-size="14">P6：12-05开始整理试用反馈和交付材料，未预先标为已完成或已上线。</text>
+</g></svg>

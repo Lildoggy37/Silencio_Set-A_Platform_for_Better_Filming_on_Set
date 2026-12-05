@@ -6,7 +6,7 @@ import { AccountError } from '../api/accounts'
 const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), reviews: vi.fn(), write: vi.fn(), generate: vi.fn() }))
 const resources = vi.hoisted(() => ({ list: vi.fn(), stocks: vi.fn() }))
 vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ creative: api, resources, refresh: vi.fn() }) }))
-const row = { id: 'breakdown-1', kind: 'breakdowns', source_id: 'source-1', version_no: 1, review_status: 'draft', lock_version: 1,
+const row = { id: 'breakdown-1', kind: 'breakdowns', source_id: 'source-1', version_no: 1, review_status: 'draft', lock_version: 1, created_by: 'author-1',
   reviewed_by: null, reviewed_at: null, items: [{ id: 'revision-1', scene_id: 'scene-1', scene_number: '01', location_text: '医院走廊', time_of_day: 'day', source_start: 1, source_end: 2, production_note: null }] }
 beforeEach(() => {
   vi.resetAllMocks()
@@ -28,8 +28,8 @@ test('AI generation previews suggestions before adoption and saves only after ed
       usage: { elapsed_ms: 1500, model_ms: 1480, tool_ms: 20, total_tokens: 400, input_tokens: 300, output_tokens: 100 } },
   })
   start(); await open()
-  fireEvent.click(screen.getByRole('button', { name: 'AI 拆解剧本' }))
-  fireEvent.click(screen.getByRole('button', { name: '生成草稿' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Diane · AI 拆解剧本' }))
+  fireEvent.click(screen.getByRole('button', { name: '请 Diane 生成草稿' }))
   await screen.findByText('已生成1条草稿')
   expect(api.write).not.toHaveBeenCalled()
   expect((screen.getByLabelText('剧情地点') as HTMLInputElement).value).toBe('医院走廊')
@@ -54,8 +54,8 @@ test.each(['empty', 'confirmed'])('AI generation creates a populated new draft f
       usage: { elapsed_ms: 100, model_ms: 90, tool_ms: 10, total_tokens: 100, input_tokens: 70, output_tokens: 30 } } })
   start()
   if (state === 'confirmed') fireEvent.click(await screen.findByRole('button', { name: '第 1 版 · 草稿' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'AI 拆解剧本' }))
-  fireEvent.click(screen.getByRole('button', { name: '生成草稿' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Diane · AI 拆解剧本' }))
+  fireEvent.click(screen.getByRole('button', { name: '请 Diane 生成草稿' }))
   fireEvent.click(await screen.findByRole('button', { name: '采纳到编辑区' }))
   expect(screen.getByText('新草稿 · 尚未保存')).toBeTruthy()
   expect(api.write).not.toHaveBeenCalled()
@@ -80,8 +80,8 @@ test('AI generation shows registered shooting constraints before adopting a stor
       usage: { elapsed_ms: 100, model_ms: 90, tool_ms: 10, total_tokens: 100, input_tokens: 70, output_tokens: 30 } },
   })
   start(['script.read', 'storyboard.read', 'storyboard.edit'], 'storyboards')
-  fireEvent.click(await screen.findByRole('button', { name: 'AI 生成分镜' }))
-  fireEvent.click(screen.getByRole('button', { name: '生成草稿' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Diane · AI 生成分镜' }))
+  fireEvent.click(screen.getByRole('button', { name: '请 Diane 生成草稿' }))
   fireEvent.click(await screen.findByText('查看本次参考条件'))
   expect(screen.getByText('人物：林雨')).toBeTruthy()
   expect(screen.getByText('场地限制：禁止使用烟雾机')).toBeTruthy()
@@ -105,9 +105,9 @@ test('AI generation appends a later batch while preserving existing scenes and a
       usage: { elapsed_ms: 100, model_ms: 90, tool_ms: 10, total_tokens: 100, input_tokens: 70, output_tokens: 30 } },
   })
   start(); await open()
-  fireEvent.click(screen.getByRole('button', { name: 'AI 拆解剧本' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Diane · AI 拆解剧本' }))
   fireEvent.click(screen.getByRole('button', { name: '从第 3 段继续' }))
-  fireEvent.click(screen.getByRole('button', { name: '生成草稿' }))
+  fireEvent.click(screen.getByRole('button', { name: '请 Diane 生成草稿' }))
   await screen.findByText(/本批未引用的原文段落：4/)
   expect(api.generate).toHaveBeenCalledWith('crew', 'breakdowns', {
     source_id: 'source-1', requirements: '', source_start: 3, source_end: 52,
@@ -129,8 +129,6 @@ test('scene editing preserves stable scene identity and source paragraphs in the
   expect(screen.getByRole('button', { name: '提交审核' }).hasAttribute('disabled')).toBe(true)
   expect(screen.getByRole('button', { name: '新建场戏拆解' }).hasAttribute('disabled')).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
-  expect(api.write).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '确认创作操作' }))
   await waitFor(() => expect(api.write).toHaveBeenCalledTimes(1))
   expect(api.write.mock.calls[0].slice(0, 4)).toEqual(['crew', 'breakdowns', 'save', 'breakdown-1'])
   expect(api.write.mock.calls[0][4]).toMatchObject({ expected_lock_version: 1, scenes: [{ scene_id: 'scene-1', scene_number: '01', location_text: '教学楼走廊', source_start: 1, source_end: 2 }] })
@@ -166,8 +164,6 @@ test('review rejection is explicit and records the reason', async () => {
   fireEvent.change(screen.getByLabelText('审核决定'), { target: { value: 'reject' } })
   fireEvent.change(screen.getByLabelText('审核说明'), { target: { value: '请补充原文范围' } })
   fireEvent.click(screen.getByRole('button', { name: '核对审核决定' }))
-  expect(api.write).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '确认创作操作' }))
   await waitFor(() => expect(api.write).toHaveBeenCalledTimes(1))
   expect(api.write.mock.calls[0][4]).toEqual({ expected_lock_version: 1, decision: 'reject', review_note: '请补充原文范围' })
 })

@@ -35,6 +35,7 @@ function start(permissions = ['plan.read_all', 'call_sheet.edit', 'call_sheet.re
 }
 async function open(status = '草稿') {
   fireEvent.click(await screen.findByRole('button', { name: '2026-11-02 通告' }))
+  fireEvent.click(await screen.findByText('版本与修订'))
   fireEvent.click(await screen.findByRole('button', { name: `通告第 1 版 · ${status}` }))
   await screen.findByText('接收人：林雨（必选）')
 }
@@ -56,7 +57,7 @@ test('a shooting date opens its visible published version without preferring a n
   fireEvent.click(await screen.findByRole('button', { name: '2026-11-02 通告' }))
   await screen.findByText('教学楼入口')
   expect(api.get).toHaveBeenCalledExactlyOnceWith('crew', version.id)
-  expect(screen.getByRole('button', { name: '通告第 1 版 · 已发布' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('button', { name: '通告第 1 版 · 已发布', hidden: true }).getAttribute('aria-pressed')).toBe('true')
 })
 async function confirm() {
   const save = screen.queryByRole('button', { name: '保存通告修改' })
@@ -157,7 +158,7 @@ test('related readers get a read-only withdrawn notice and source warning', asyn
   expect(screen.queryByRole('button', { name: '生成每日通告' })).toBeNull()
   expect(screen.queryByRole('button', { name: '编辑通告内容' })).toBeNull()
   expect(screen.queryByRole('button', { name: '通告审核历史' })).toBeNull()
-  expect(screen.queryByRole('button', { name: '导出当前所选版本PDF' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '导出 PDF ↗' })).toBeNull()
 })
 
 test('PDF export binds selected version and revision and downloads only the successful blob', async () => {
@@ -168,7 +169,7 @@ test('PDF export binds selected version and revision and downloads only the succ
   const clicked: { name: string; url: string }[] = []
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function(this: HTMLAnchorElement) { clicked.push({ name: this.download, url: this.href }) })
   start(['plan.read_all', 'call_sheet.edit', 'call_sheet.export']); await open()
-  fireEvent.click(screen.getByRole('button', { name: '导出当前所选版本PDF' }))
+  fireEvent.click(screen.getByRole('button', { name: '导出 PDF ↗' }))
   await waitFor(() => expect(clicked).toHaveLength(1))
   expect(api.exportPdf).toHaveBeenCalledWith('crew', 'version-1', 1)
   expect(create).toHaveBeenCalledWith(blob)
@@ -181,7 +182,7 @@ test('failed PDF export retains web content and never starts a stale file downlo
   const create = vi.fn()
   vi.stubGlobal('URL', class extends URL { static createObjectURL = create; static revokeObjectURL = vi.fn() })
   start(['plan.read_all', 'call_sheet.edit', 'call_sheet.export']); await open()
-  fireEvent.click(screen.getByRole('button', { name: '导出当前所选版本PDF' }))
+  fireEvent.click(screen.getByRole('button', { name: '导出 PDF ↗' }))
   expect(await screen.findByText(/网页版仍可查看/)).toBeTruthy()
   expect(screen.getByText('接收人：林雨（必选）')).toBeTruthy()
   expect(api.exportPdf).toHaveBeenCalledTimes(1)

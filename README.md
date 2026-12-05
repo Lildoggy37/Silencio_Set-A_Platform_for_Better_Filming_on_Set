@@ -160,6 +160,9 @@ docs/development/   实现记录、验证与演示说明
 - [课程提交版软件设计文档](docs/design/00_课程提交版软件设计文档.md)
 - [项目介绍稿](docs/development/project-introduction.md)
 - [技术分析](docs/development/technical-analysis.md)
+- [48项开发任务与回溯甘特图](docs/process/01_开发任务与回溯记录.md)
+- [最终报告代码基线](docs/report/01_当前代码与报告基线.md)与[测试取舍及待测清单](docs/report/02_测试取舍与待测清单.md)
+- [单机云端部署包](deploy/production/README.md)（配置已准备，实际部署状态以公网验收记录为准）
 - [UI 参考](docs/design/ui-reference-v1/README.md)与[Diane UI 参考](docs/design/diane-ui-reference-v2/README.md)
 
 设计文档保留阶段性方案，当前能力以实现记录及验证范围为准。

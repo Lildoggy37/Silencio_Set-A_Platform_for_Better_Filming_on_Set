@@ -131,7 +131,7 @@ export default function Workspace({ user, preview, onAccount, initialCrewId }: {
             {shoot?.version_id && <Button type="link" className="next-shoot-link" onClick={() => openPlan({ planId: shoot.plan_id, versionId: shoot.version_id })}>查看这版排期 ↗</Button>}
             {nextShoot.isError && <Button onClick={() => { void nextShoot.refetch() }}>重新读取排期</Button>}
           </div>
-    {selected && <DianeLauncher key={`${user!.id}-${selected.id}`} crewId={selected.id} userId={user!.id} crewName={selected.name} projectName={selected.project_name} canManage={selected.permissions.includes('task.manage')} selfMemberId={selected.membership.id} onSource={source => {
+    {selected && <DianeLauncher key={`${user!.id}-${selected.id}`} crewId={selected.id} userId={user!.id} crewName={selected.name} projectName={selected.project_name} canManage={selected.permissions.includes('task.manage')} canCreate={selected.permissions.includes('script.read') && selected.permissions.some(code => ['scene.edit', 'storyboard.edit'].includes(code))} selfMemberId={selected.membership.id} onSource={source => {
       if (source.kind === 'task' && source.record_id) openTask(source.record_id)
       else if (source.kind === 'resource' && source.record_id) openResource(source.record_id)
       else if (source.kind === 'resource_reservations' && source.record_id) openResource(source.record_id, undefined, 'reservations')

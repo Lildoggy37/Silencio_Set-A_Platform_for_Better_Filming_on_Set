@@ -1,0 +1,130 @@
+name: silencio-production
+
+x-environment: &environment
+  APP_ENV: production
+  DATABASE_URL: postgresql+asyncpg://silencio:${POSTGRES_PASSWORD:?required}@postgres:5432/silencio
+  REDIS_URL: redis://:${REDIS_PASSWORD:?required}@redis:6379/0
+  CELERY_BROKER_URL: amqp://silencio:${RABBITMQ_PASSWORD:?required}@rabbitmq:5672/silencio
+  AUTH_ENABLED: "true"
+  AUTH_SECRET: ${AUTH_SECRET:?required}
+  AUTH_COOKIE_SECURE: "true"
+  AUTH_ALLOWED_ORIGINS: '["https://${PUBLIC_HOST:?required}"]'
+  INVITATION_PUBLIC_ORIGIN: https://${PUBLIC_HOST}
+  DIANE_ENABLED: ${DIANE_ENABLED:-true}
+  DIANE_BACKGROUND_ENABLED: ${DIANE_ENABLED:-true}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+  SCRIPT_STORAGE_ROOT: /app/storage/scripts
+  LOCATION_PHOTO_STORAGE_ROOT: /app/storage/photos
+  MAIL_ENABLED: ${MAIL_ENABLED:-false}
+  MAIL_PAYLOAD_KEY: ${MAIL_PAYLOAD_KEY:-}
+  MAIL_HOST: ${MAIL_HOST:-}
+  MAIL_PORT: ${MAIL_PORT:-465}
+  MAIL_MODE: ${MAIL_MODE:-ssl}
+  MAIL_USERNAME: ${MAIL_USERNAME:-}
+  MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+  MAIL_FROM: ${MAIL_FROM:-}
+
+x-backend: &backend
+  image: silencio-set-api:local
+  build: ../../backend
+  environment: *environment
+  restart: unless-stopped
+  volumes: ["private-files:/app/storage"]
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+    rabbitmq: {condition: service_healthy}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: silencio
+      POSTGRES_USER: silencio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U silencio -d silencio"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment: {REDIS_PASSWORD: "${REDIS_PASSWORD:?required}"}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: silencio
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?required}
+      RABBITMQ_DEFAULT_VHOST: silencio
+    volumes: ["rabbitmq-data:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+  api:
+    <<: *backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+  bootstrap:
+    <<: *backend
+    profiles: ["setup"]
+    restart: "no"
+    env_file: .env
+    volumes: ["./bootstrap_account.py:/bootstrap_account.py:ro"]
+    command: ["python", "/bootstrap_account.py"]
+  agent-dispatcher:
+    <<: *backend
+    command: ["python", "-m", "silencio_set.diane.dispatcher"]
+  agent-worker:
+    <<: *backend
+    command: ["celery", "-A", "silencio_set.worker_entry:app", "worker", "--pool=prefork", "--concurrency=1", "-Q", "agent", "--loglevel=WARNING", "--without-gossip", "--without-mingle"]
+  notifications:
+    <<: *backend
+    command: ["python", "-m", "silencio_set.notifications.consumer"]
+  mail-dispatcher:
+    <<: *backend
+    profiles: ["mail"]
+    command: ["python", "-m", "silencio_set.jobs.dispatcher"]
+  mail-worker:
+    <<: *backend
+    profiles: ["mail"]
+    command: ["celery", "-A", "silencio_set.worker_entry:app", "worker", "--concurrency=1", "-Q", "notifications", "--loglevel=WARNING"]
+  web:
+    build:
+      context: ../../frontend
+      dockerfile: ../deploy/production/Dockerfile.web
+    image: silencio-set-web:local
+    restart: unless-stopped
+    environment: {PUBLIC_HOST: "${PUBLIC_HOST:?required}"}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:
+  private-files:
+  caddy-data:
+  caddy-config:

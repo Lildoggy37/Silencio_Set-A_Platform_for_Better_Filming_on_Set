@@ -23,8 +23,8 @@ export function CallSheetPdfExport({ crewId, version }: { crewId: string; versio
     } catch (failure) { setError(failure) }
     finally { setPending(false) }
   }
-  return <div className="role-editor"><div className="member-actions"><Button loading={pending} onClick={() => { void download() }}>导出当前所选版本PDF</Button></div>
-    <p className="caption">导出所选通告版本并标明生成时的状态；离线文件不会自动更新，未发布及失效版本不作为当前有效拍摄安排。</p>
+  return <div className="role-editor"><div className="member-actions"><Button loading={pending} onClick={() => { void download() }}>导出 PDF ↗</Button></div>
+    <details className="call-sheet-disclosure"><summary>导出说明</summary><p className="caption">导出所选通告版本并标明生成时的状态；离线文件不会自动更新，未发布及失效版本不作为当前有效拍摄安排。</p></details>
     <ErrorNotice error={error} />{error != null && <p className="caption">网页版仍可查看。请刷新通告，核对当前版本后再导出；不会返回旧PDF替代失败结果。</p>}
   </div>
 }
